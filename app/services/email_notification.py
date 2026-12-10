@@ -162,6 +162,7 @@ class EmailNotificationService:
         user_id: Optional[str] = None,
         service_account_id: Optional[str] = None,
         priority: Optional[EventPriority] = None,
+        correlation_id: Optional[str] = None,
     ) -> None:
         """
         Synchronous wrapper for send_email_via_outbox.
@@ -207,6 +208,7 @@ class EmailNotificationService:
                     "email_type": email_type.value,
                 },
                 max_retries=max_retries,
+                correlation_id=correlation_id,
                 user_id=user_id,
             )
 
