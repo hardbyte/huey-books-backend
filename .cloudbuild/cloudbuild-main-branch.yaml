@@ -36,7 +36,7 @@ steps:
   args:
   - push
   - $_GCR_HOSTNAME/$PROJECT_ID/chat-verifier:$COMMIT_SHA
-- name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+- name: gcr.io/google.com/cloudsdktool/cloud-sdk:591.0.0-slim
   id: AcquireDeploymentLease
   entrypoint: python3
   args:
@@ -64,7 +64,7 @@ steps:
     -c '/scripts/database_migrate.sh'
   secretEnv:
   - POSTGRESQL_PASSWORD
-- name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+- name: gcr.io/google.com/cloudsdktool/cloud-sdk:591.0.0-slim
   id: DeployAndVerifyDevelopment
   entrypoint: python3
   args:
@@ -133,7 +133,7 @@ steps:
     -c 'cd /app && /scripts/pgroles-check.sh'
   secretEnv:
   - POSTGRESQL_PASSWORD
-- name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+- name: gcr.io/google.com/cloudsdktool/cloud-sdk:591.0.0-slim
   id: PromoteAndVerifyProduction
   entrypoint: python3
   args:
@@ -145,7 +145,7 @@ steps:
   - --release=r-$SHORT_SHA-${BUILD_ID}
   - --target=chat-prod
   - --owner=$BUILD_ID
-- name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+- name: gcr.io/google.com/cloudsdktool/cloud-sdk:591.0.0-slim
   id: ReleaseDeploymentLease
   entrypoint: python3
   args:
