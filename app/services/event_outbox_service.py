@@ -26,6 +26,8 @@ from app.repositories.outbox import get_outbox_health, slack_destination
 
 logger = get_logger()
 
+MAX_WEBHOOK_TIMEOUT_SECONDS = 120
+
 # HTTP client for webhook delivery (singleton)
 _http_client: Optional[httpx.AsyncClient] = None
 
@@ -64,9 +66,10 @@ class EventOutboxService:
     def __init__(self):
         self.batch_size = 100
         self.retry_delays = [60, 300, 900, 3600]  # 1min, 5min, 15min, 1hour
-        # A claimed row still PROCESSING after this long belongs to a worker
-        # that stopped mid-delivery. It must stay well under the 24 hour
-        # provider idempotency window so a redelivery is deduplicated.
+        # A row still PROCESSING this long after its claim belongs to a worker
+        # that stopped mid-delivery. It must exceed the slowest single delivery
+        # and stay well under the 24 hour provider idempotency window so a
+        # redelivery is deduplicated.
         self.claim_timeout = timedelta(minutes=15)
 
     async def publish_event(
@@ -205,12 +208,16 @@ class EventOutboxService:
             "skipped": 0,
         }
 
-        # Claiming commits before any delivery, and each outcome commits on
-        # its own. An interrupted batch therefore never rolls back deliveries
-        # that already reached the provider.
-        events = await self._claim_events_for_processing(db)
-
-        for event in events:
+        # Each event is claimed and committed on its own just before delivery,
+        # and its outcome commits before the next claim. A stopped worker
+        # leaves at most the one event it was delivering in PROCESSING, and
+        # never rolls back deliveries that already reached the provider.
+        events: List[EventOutbox] = []
+        while len(events) < self.batch_size:
+            event = await self._claim_next_event(db)
+            if event is None:
+                break
+            events.append(event)
             if event.status == EventStatus.DEAD_LETTER:
                 stats["dead_lettered"] += 1
                 continue
@@ -338,35 +345,40 @@ class EventOutboxService:
 
     # PRIVATE METHODS
 
-    async def _claim_events_for_processing(self, db: AsyncSession) -> List[EventOutbox]:
-        """Claim a batch of due events and commit the claim before delivery.
+    async def _claim_next_event(self, db: AsyncSession) -> Optional[EventOutbox]:
+        """Claim the next due event and commit the claim before delivery.
 
         Due events are PENDING or FAILED rows whose retry time has passed, plus
-        PROCESSING rows whose claim has expired. An expired claim means a worker
-        stopped after it may have handed the message to the provider, so it
-        counts as a failed attempt: a row that keeps interrupting its worker
-        reaches the dead letter state instead of looping forever.
+        PROCESSING rows whose claim has expired. Only the event being delivered
+        is ever claimed, so an expired claim means its worker stopped after it
+        may have handed the message to the provider. That counts as a failed
+        attempt: a row that keeps interrupting its worker reaches the dead
+        letter state instead of looping forever.
         """
-        events = await self._get_events_ready_for_processing(db)
+        events = await self._get_events_ready_for_processing(db, limit=1)
+        if not events:
+            await db.commit()
+            return None
+        event = events[0]
         now = datetime.utcnow()
-        for event in events:
-            if event.status == EventStatus.PROCESSING:
-                event.retry_count = (event.retry_count or 0) + 1
-                event.last_error = (
-                    "Delivery was interrupted before its outcome was recorded"
-                )
-                if event.should_move_to_dead_letter:
-                    event.status = EventStatus.DEAD_LETTER
-                    event.updated_at = now
-                    self._redact_email_payload(event)
-                    continue
-            event.status = EventStatus.PROCESSING
-            event.updated_at = now
+        if event.status == EventStatus.PROCESSING:
+            event.retry_count = (event.retry_count or 0) + 1
+            event.last_error = (
+                "Delivery was interrupted before its outcome was recorded"
+            )
+            if event.should_move_to_dead_letter:
+                event.status = EventStatus.DEAD_LETTER
+                event.updated_at = now
+                self._redact_email_payload(event)
+                await db.commit()
+                return event
+        event.status = EventStatus.PROCESSING
+        event.updated_at = now
         await db.commit()
-        return events
+        return event
 
     async def _get_events_ready_for_processing(
-        self, db: AsyncSession
+        self, db: AsyncSession, limit: Optional[int] = None
     ) -> List[EventOutbox]:
         """Get events that are ready to be processed."""
         now = datetime.utcnow()
@@ -387,7 +399,10 @@ class EventOutboxService:
                     ),
                     and_(
                         EventOutbox.status == EventStatus.PROCESSING,
-                        EventOutbox.updated_at < now - self.claim_timeout,
+                        or_(
+                            EventOutbox.updated_at.is_(None),
+                            EventOutbox.updated_at < now - self.claim_timeout,
+                        ),
                     ),
                 )
             )
@@ -396,7 +411,8 @@ class EventOutboxService:
                 EventOutbox.created_at.asc(),  # Older events first
             )
             .with_for_update(skip_locked=True)
-            .limit(self.batch_size)
+            .limit(limit or self.batch_size)
+            .execution_options(populate_existing=True)
         )
 
         if not get_settings().SLACK_NOTIFICATIONS_ENABLED:
@@ -582,6 +598,8 @@ class EventOutboxService:
                 timeout_seconds = int(event.headers["timeout_seconds"])
             except (ValueError, TypeError):
                 pass
+        # A delivery outlasting its claim would be reclaimed and sent twice.
+        timeout_seconds = min(timeout_seconds, MAX_WEBHOOK_TIMEOUT_SECONDS)
 
         try:
             client = await get_http_client()

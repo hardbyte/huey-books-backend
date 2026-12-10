@@ -494,28 +494,45 @@ class TestInterruptedDelivery:
         assert expired.retry_count == 1
         assert current.status == EventStatus.PROCESSING
 
-    async def test_delivered_events_survive_a_failure_later_in_the_batch(
+    async def test_legacy_processing_row_without_timestamp_is_reclaimed(
         self, async_session
     ):
         service = EventOutboxService()
-        first = await service.publish_event(
-            async_session,
-            event_type="sent_before_crash",
-            destination="webhook_test",
-            payload={},
-            priority=EventPriority.HIGH,
+        service._deliver_event = AsyncMock(return_value=True)
+        event = await service.publish_event(
+            async_session, event_type="legacy", destination="webhook_test", payload={}
         )
-        second = await service.publish_event(
-            async_session,
-            event_type="crashes_worker",
-            destination="webhook_test",
-            payload={},
-            priority=EventPriority.LOW,
-        )
+        event.status = EventStatus.PROCESSING
+        event.updated_at = None
+        await async_session.commit()
+
+        await service.process_pending_events(async_session)
+
+        await async_session.refresh(event)
+        assert event.status == EventStatus.PUBLISHED
+
+    async def test_a_stopped_worker_leaves_only_its_inflight_event_claimed(
+        self, async_session
+    ):
+        service = EventOutboxService()
+        delivered, crashed, untouched = [
+            await service.publish_event(
+                async_session,
+                event_type=name,
+                destination="webhook_test",
+                payload={},
+                priority=priority,
+            )
+            for name, priority in [
+                ("sent_before_crash", EventPriority.CRITICAL),
+                ("crashes_worker", EventPriority.HIGH),
+                ("never_attempted", EventPriority.LOW),
+            ]
+        ]
         await async_session.commit()
 
         async def deliver(event):
-            if event.id == second.id:
+            if event.id == crashed.id:
                 raise SystemExit("worker stopped")
             return True
 
@@ -526,15 +543,55 @@ class TestInterruptedDelivery:
 
         async with get_async_session_maker()() as fresh:
             stored = {
-                row.id: row.status
+                row.id: row
                 for row in (
                     await fresh.execute(
                         select(EventOutbox).where(
-                            EventOutbox.id.in_([first.id, second.id])
+                            EventOutbox.id.in_([delivered.id, crashed.id, untouched.id])
                         )
                     )
                 ).scalars()
             }
-        assert stored[first.id] == EventStatus.PUBLISHED
-        # Claimed and left for reclaim after the claim timeout, not resent now.
-        assert stored[second.id] == EventStatus.PROCESSING
+        assert stored[delivered.id].status == EventStatus.PUBLISHED
+        # Left for reclaim after the claim timeout, not resent now.
+        assert stored[crashed.id].status == EventStatus.PROCESSING
+        assert stored[untouched.id].status == EventStatus.PENDING
+        assert stored[untouched.id].retry_count == 0
+
+    async def test_concurrent_workers_never_claim_the_same_event(self, async_session):
+        service = EventOutboxService()
+        for i in range(6):
+            await service.publish_event(
+                async_session,
+                event_type=f"concurrent_{i}",
+                destination="webhook_test",
+                payload={},
+            )
+        await async_session.commit()
+
+        delivered = []
+        release = asyncio.Event()
+
+        async def deliver(event):
+            delivered.append(event.id)
+            await release.wait()
+            return True
+
+        maker = get_async_session_maker()
+        async with maker() as first, maker() as second:
+            workers = [
+                asyncio.create_task(self._run_worker(deliver, first)),
+                asyncio.create_task(self._run_worker(deliver, second)),
+            ]
+            await asyncio.sleep(0.5)
+            release.set()
+            await asyncio.gather(*workers)
+
+        assert len(delivered) == 6
+        assert len(set(delivered)) == 6
+
+    @staticmethod
+    async def _run_worker(deliver, session):
+        service = EventOutboxService()
+        service._deliver_event = AsyncMock(side_effect=deliver)
+        return await service.process_pending_events(session)

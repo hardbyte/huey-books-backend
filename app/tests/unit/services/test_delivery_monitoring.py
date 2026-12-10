@@ -78,7 +78,7 @@ async def test_dead_letter_alert_only_after_commit(commit_fails):
         retry_count=0,
         max_retries=0,
     )
-    service._get_events_ready_for_processing = AsyncMock(return_value=[event])
+    service._get_events_ready_for_processing = AsyncMock(side_effect=[[event], []])
     service._deliver_event = AsyncMock(return_value=False)
     db = AsyncMock()
     if commit_fails:
@@ -164,7 +164,9 @@ def _queued_event(**overrides) -> EventOutbox:
 async def test_claim_and_each_outcome_commit_before_the_next_delivery():
     service = EventOutboxService()
     events = [_queued_event(), _queued_event()]
-    service._get_events_ready_for_processing = AsyncMock(return_value=events)
+    service._get_events_ready_for_processing = AsyncMock(
+        side_effect=[[events[0]], [events[1]], []]
+    )
     db = AsyncMock()
     commits_seen_at_delivery = []
 
@@ -180,9 +182,10 @@ async def test_claim_and_each_outcome_commit_before_the_next_delivery():
     ):
         stats = await service.process_pending_events(db)
 
-    # The claim commits before the first send, and the first outcome commits
-    # before the second send, so a crash cannot roll back a sent message.
-    assert commits_seen_at_delivery == [1, 2]
+    # Each claim commits before its send and each outcome commits before the
+    # next claim, so a crash cannot roll back a sent message or leave unsent
+    # events claimed.
+    assert commits_seen_at_delivery == [1, 3]
     assert stats["succeeded"] == 2
     assert all(event.status == EventStatus.PUBLISHED for event in events)
 
@@ -194,7 +197,7 @@ async def test_expired_claim_counts_as_an_attempt_and_is_redelivered():
         status=EventStatus.PROCESSING,
         updated_at=datetime.utcnow() - timedelta(hours=1),
     )
-    service._get_events_ready_for_processing = AsyncMock(return_value=[event])
+    service._get_events_ready_for_processing = AsyncMock(side_effect=[[event], []])
     service._deliver_event = AsyncMock(return_value=True)
     with patch(
         "app.services.event_outbox_service.get_outbox_health",
@@ -220,7 +223,7 @@ async def test_repeatedly_interrupted_email_is_dead_lettered_without_resending()
         retry_count=2,
         max_retries=2,
     )
-    service._get_events_ready_for_processing = AsyncMock(return_value=[event])
+    service._get_events_ready_for_processing = AsyncMock(side_effect=[[event], []])
     service._deliver_event = AsyncMock(return_value=True)
     with (
         patch(
@@ -236,22 +239,6 @@ async def test_repeatedly_interrupted_email_is_dead_lettered_without_resending()
     assert event.payload == {"email_type": "marketing", "redacted": True}
     assert stats["dead_lettered"] == 1
     assert stats["processed"] == 0
-
-
-@pytest.mark.asyncio
-async def test_ready_query_reclaims_only_expired_processing_claims():
-    db = AsyncMock()
-    result = Mock()
-    result.scalars.return_value.all.return_value = []
-    db.execute.return_value = result
-    await EventOutboxService()._get_events_ready_for_processing(db)
-    sql = str(
-        db.execute.call_args.args[0].compile(
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
-    assert "'PROCESSING'" in sql
-    assert "updated_at <" in sql
 
 
 @pytest.mark.asyncio
