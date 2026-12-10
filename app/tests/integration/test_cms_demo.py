@@ -142,7 +142,7 @@ class TestChatAPI:
 
         data = response.json()
         assert "version" in data
-        assert "database_revision" in data
+        assert "cloud_run_revision" in data
 
         print(f"\\n📋 API Version: {data['version']}")
         print(f"   Database Revision: {data['database_revision']}")
@@ -200,7 +200,7 @@ class TestSystemHealth:
 
         data = response.json()
         # Just verify the endpoint returns a valid revision, don't hardcode specific values
-        assert "database_revision" in data
+        assert "cloud_run_revision" in data
         assert data["database_revision"] is not None
         print(f"\\n✅ Database at migration: {data['database_revision']}")
 

@@ -242,7 +242,7 @@ production deployment. Failed candidate journeys trigger serving-traffic recover
 HTTP health checks and API-only tests do not satisfy this gate.
 
 After deployment succeeds, verify the release label, image digest and serving
-traffic on both services, smoke-test `/v1/version` and the changed workflow, then inspect request
+traffic on both services, smoke-test `/v1/version` and `/v1/healthcheck/db` (database revision) and the changed workflow, then inspect request
 and application logs on the new revisions. A green PR check alone does not prove
 production deployment. Organisation/library cutover additionally requires the
 gates in [the migration plan](docs/organisation-schema-migration.md).

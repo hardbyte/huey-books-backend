@@ -11,14 +11,14 @@ def test_read_openapi_spec(client):
 
 def test_read_version(client):
     response = client.get("v1/version")
-    assert "database" in response.text
     assert response.status_code == status.HTTP_200_OK
+    assert "database_revision" not in response.json()
 
 
 def test_db_healthcheck_endpoint(client):
     response = client.get("v1/healthcheck/db")
     assert response.status_code == status.HTTP_200_OK
-    assert "random" in response.json()
+    assert response.json()["database_revision"]
 
 
 def test_auth_me_api_requires_auth(client):
