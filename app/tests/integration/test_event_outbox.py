@@ -531,14 +531,20 @@ class TestInterruptedDelivery:
         ]
         await async_session.commit()
 
+        delivery_started = asyncio.Event()
+
         async def deliver(event):
             if event.id == crashed.id:
-                raise SystemExit("worker stopped")
+                delivery_started.set()
+                await asyncio.Event().wait()
             return True
 
         service._deliver_event = AsyncMock(side_effect=deliver)
-        with pytest.raises(SystemExit):
-            await service.process_pending_events(async_session)
+        worker = asyncio.create_task(service.process_pending_events(async_session))
+        await delivery_started.wait()
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
         await async_session.rollback()
 
         async with get_async_session_maker()() as fresh:
