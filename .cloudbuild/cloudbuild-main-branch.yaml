@@ -154,6 +154,17 @@ steps:
   - release
   - --project=$PROJECT_ID
   - --owner=$BUILD_ID
+- name: gcr.io/google.com/cloudsdktool/cloud-sdk:591.0.0-slim
+  id: UpdateChatProbe
+  entrypoint: gcloud
+  args:
+  - run
+  - jobs
+  - update
+  - huey-chat-probe
+  - --project=$PROJECT_ID
+  - --region=$_DEPLOY_REGION
+  - --image=$_GCR_HOSTNAME/$PROJECT_ID/chat-verifier:$COMMIT_SHA
 availableSecrets:
   secretManager:
   - versionName: projects/wriveted-api/secrets/wriveted-api-cloud-sql-root-password/versions/latest
