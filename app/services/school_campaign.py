@@ -17,7 +17,7 @@ from string import Template
 from typing import Iterable, Literal, Optional
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from structlog import get_logger
 
@@ -147,9 +147,19 @@ def queue(
     emails: list[RenderedEmail],
     account=None,
 ) -> int:
-    """Queue rendered emails in one transaction and nudge delivery."""
+    """Queue rendered emails in one transaction and nudge delivery.
+
+    A transaction-scoped advisory lock per campaign serialises overlapping
+    runs, and the already-queued check is repeated under it, so two runs
+    can't both queue the same user. Returns how many emails were queued.
+    """
     settings = get_settings()
     service = create_email_notification_service()
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(f"campaign:{campaign}")))
+    )
+    queued_meanwhile = _already_queued(db, campaign, [e.user_id for e in emails])
+    emails = [e for e in emails if e.user_id not in queued_meanwhile]
     for email in emails:
         service.send_email_via_outbox_sync(
             db,

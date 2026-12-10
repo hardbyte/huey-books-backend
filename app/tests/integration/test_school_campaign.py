@@ -153,15 +153,37 @@ def test_queue_commits_marketing_mail_and_a_rerun_sends_nothing(session, test_sc
         assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
 
 
+def test_overlapping_runs_queue_each_user_once(session, test_school):
+    name = f"c-{uuid.uuid4().hex[:8]}"
+    user = _educator(session, test_school.id)
+
+    def prepared():
+        return campaign.prepare(
+            session,
+            campaign=name,
+            subject_template=SUBJECT,
+            html_template=HTML,
+            recipients=[_recipient(user)],
+        )
+
+    # Both runs read the outbox before either queues.
+    first, second = prepared(), prepared()
+    assert campaign.queue(session, campaign=name, emails=first.queued) == 1
+    assert campaign.queue(session, campaign=name, emails=second.queued) == 0
+
+    assert len(_campaign_rows(session, name)) == 1
+
+
 def test_test_send_goes_only_to_the_reviewer_and_does_not_count(session, test_school):
     name = f"c-{uuid.uuid4().hex[:8]}"
     user = _educator(session, test_school.id)
+    school_name = f"School {name}"
     result = campaign.prepare(
         session,
         campaign=name,
         subject_template=SUBJECT,
         html_template=HTML,
-        recipients=[_recipient(user)],
+        recipients=[_recipient(user, school_name=school_name)],
     )
     campaign.queue_test(session, email=result.queued[0], to_email="me@example.com")
     session.commit()
@@ -175,7 +197,7 @@ def test_test_send_goes_only_to_the_reviewer_and_does_not_count(session, test_sc
         for row in rows
         if isinstance(row.payload, dict)
         and row.payload.get("email_data", {}).get("subject")
-        == "[Test] Test School's year with Huey"
+        == f"[Test] {school_name}'s year with Huey"
     ]
     assert [data["to_emails"] for data in sent] == [["me@example.com"]]
 
@@ -184,6 +206,6 @@ def test_test_send_goes_only_to_the_reviewer_and_does_not_count(session, test_sc
         campaign=name,
         subject_template=SUBJECT,
         html_template=HTML,
-        recipients=[_recipient(user)],
+        recipients=[_recipient(user, school_name=school_name)],
     )
     assert [email.user_id for email in again.queued] == [user.id]
