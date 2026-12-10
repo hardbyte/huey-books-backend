@@ -63,6 +63,7 @@ from app.schemas.cms import (
     NodeUpdate,
     VariantPerformanceUpdate,
 )
+from app.schemas.cms_media import CMSImageResult, CMSImageUpload
 from app.schemas.execution_trace import (
     SessionListResponse,
     SessionSummary,
@@ -73,6 +74,7 @@ from app.schemas.execution_trace import (
 )
 from app.schemas.pagination import Pagination
 from app.services.cel_evaluator import evaluate_cel_expression
+from app.services.cms_media import upload_cms_image
 from app.services.cms_workflow import CMSWorkflowService
 from app.services.exceptions import (
     CMSWorkflowError,
@@ -114,6 +116,14 @@ user_router = APIRouter(
 )
 
 # Content Management Endpoints
+
+
+@router.post("/images", response_model=CMSImageResult, status_code=201)
+def create_cms_image(payload: CMSImageUpload):
+    try:
+        return CMSImageResult(url=upload_cms_image(payload.data_url))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.get("/content")
