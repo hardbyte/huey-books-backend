@@ -388,6 +388,13 @@ class Settings(BaseSettings):
     CHAT_TRACE_SAMPLE_RATE: float = Field(default=1.0, ge=0.0, le=1.0)
     READ_TRACE_SAMPLE_RATE: float = Field(default=1.0, ge=0.0, le=1.0)
 
+    # Lexical scorer for catalogue search. Both rankings return the same
+    # websearch_to_tsquery matches; see docs/bm25-experiments.md.
+    SEARCH_RANKING: Literal["native", "bm25"] = "native"
+    # Fraction of non-empty searches that also time both rankings and log how
+    # much the returned page would change. Adds two bounded queries per sample.
+    SEARCH_RANKING_COMPARISON_RATE: float = Field(default=0.0, ge=0.0, le=1.0)
+
     # E2E Test configuration - when set, enables test auth endpoints
     # This should NEVER be set in production
     E2E_TEST_AUTH_SECRET: Optional[str] = None
