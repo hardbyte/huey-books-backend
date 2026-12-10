@@ -460,3 +460,144 @@ class TestEventOutboxService:
         assert event_dict["user_id"] == str(user_id)
         assert event_dict["session_id"] == str(session_id)
         assert event_dict["flow_id"] == str(flow_id)
+
+
+class TestInterruptedDelivery:
+    async def test_only_expired_processing_claims_are_redelivered(self, async_session):
+        service = EventOutboxService()
+        service._deliver_event = AsyncMock(return_value=True)
+        expired = await service.publish_event(
+            async_session,
+            event_type="claim_expired",
+            destination="webhook_test",
+            payload={},
+        )
+        current = await service.publish_event(
+            async_session,
+            event_type="claim_current",
+            destination="webhook_test",
+            payload={},
+        )
+        expired.status = EventStatus.PROCESSING
+        expired.updated_at = datetime.utcnow() - service.claim_timeout * 2
+        current.status = EventStatus.PROCESSING
+        current.updated_at = datetime.utcnow()
+        await async_session.commit()
+
+        stats = await service.process_pending_events(async_session)
+
+        await async_session.refresh(expired)
+        await async_session.refresh(current)
+        assert stats["succeeded"] == 1
+        service._deliver_event.assert_awaited_once()
+        assert expired.status == EventStatus.PUBLISHED
+        assert expired.retry_count == 1
+        assert current.status == EventStatus.PROCESSING
+
+    async def test_legacy_processing_row_without_timestamp_is_reclaimed(
+        self, async_session
+    ):
+        service = EventOutboxService()
+        service._deliver_event = AsyncMock(return_value=True)
+        event = await service.publish_event(
+            async_session, event_type="legacy", destination="webhook_test", payload={}
+        )
+        event.status = EventStatus.PROCESSING
+        event.updated_at = None
+        await async_session.commit()
+
+        await service.process_pending_events(async_session)
+
+        await async_session.refresh(event)
+        assert event.status == EventStatus.PUBLISHED
+
+    async def test_a_stopped_worker_leaves_only_its_inflight_event_claimed(
+        self, async_session
+    ):
+        service = EventOutboxService()
+        delivered, crashed, untouched = [
+            await service.publish_event(
+                async_session,
+                event_type=name,
+                destination="webhook_test",
+                payload={},
+                priority=priority,
+            )
+            for name, priority in [
+                ("sent_before_crash", EventPriority.CRITICAL),
+                ("crashes_worker", EventPriority.HIGH),
+                ("never_attempted", EventPriority.LOW),
+            ]
+        ]
+        await async_session.commit()
+
+        delivery_started = asyncio.Event()
+
+        async def deliver(event):
+            if event.id == crashed.id:
+                delivery_started.set()
+                await asyncio.Event().wait()
+            return True
+
+        service._deliver_event = AsyncMock(side_effect=deliver)
+        worker = asyncio.create_task(service.process_pending_events(async_session))
+        await delivery_started.wait()
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+        await async_session.rollback()
+
+        async with get_async_session_maker()() as fresh:
+            stored = {
+                row.id: row
+                for row in (
+                    await fresh.execute(
+                        select(EventOutbox).where(
+                            EventOutbox.id.in_([delivered.id, crashed.id, untouched.id])
+                        )
+                    )
+                ).scalars()
+            }
+        assert stored[delivered.id].status == EventStatus.PUBLISHED
+        # Left for reclaim after the claim timeout, not resent now.
+        assert stored[crashed.id].status == EventStatus.PROCESSING
+        assert stored[untouched.id].status == EventStatus.PENDING
+        assert stored[untouched.id].retry_count == 0
+
+    async def test_concurrent_workers_never_claim_the_same_event(self, async_session):
+        service = EventOutboxService()
+        for i in range(6):
+            await service.publish_event(
+                async_session,
+                event_type=f"concurrent_{i}",
+                destination="webhook_test",
+                payload={},
+            )
+        await async_session.commit()
+
+        delivered = []
+        release = asyncio.Event()
+
+        async def deliver(event):
+            delivered.append(event.id)
+            await release.wait()
+            return True
+
+        maker = get_async_session_maker()
+        async with maker() as first, maker() as second:
+            workers = [
+                asyncio.create_task(self._run_worker(deliver, first)),
+                asyncio.create_task(self._run_worker(deliver, second)),
+            ]
+            await asyncio.sleep(0.5)
+            release.set()
+            await asyncio.gather(*workers)
+
+        assert len(delivered) == 6
+        assert len(set(delivered)) == 6
+
+    @staticmethod
+    async def _run_worker(deliver, session):
+        service = EventOutboxService()
+        service._deliver_event = AsyncMock(side_effect=deliver)
+        return await service.process_pending_events(session)

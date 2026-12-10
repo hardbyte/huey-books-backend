@@ -369,8 +369,8 @@ class TestRetryBehavior:
         assert event.status == EventStatus.FAILED
         assert event.retry_count == 1
 
-        # Update payload to succeed
-        event.payload["simulate_success"] = True
+        # Reassign so the JSONB change is persisted, not just held in memory.
+        event.payload = {**event.payload, "simulate_success": True}
         event.next_retry_at = datetime.utcnow() - timedelta(seconds=1)
         await async_session.commit()
 
@@ -605,8 +605,8 @@ class TestRecoveryScenarios:
         assert event.status == EventStatus.PENDING
         assert event.retry_count == 0
 
-        # Update payload to succeed and process
-        event.payload["simulate_success"] = True
+        # Reassign so the JSONB change is persisted, not just held in memory.
+        event.payload = {**event.payload, "simulate_success": True}
         await async_session.commit()
 
         await outbox_service.process_pending_events(async_session)
