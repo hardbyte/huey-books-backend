@@ -460,3 +460,81 @@ class TestEventOutboxService:
         assert event_dict["user_id"] == str(user_id)
         assert event_dict["session_id"] == str(session_id)
         assert event_dict["flow_id"] == str(flow_id)
+
+
+class TestInterruptedDelivery:
+    async def test_only_expired_processing_claims_are_redelivered(self, async_session):
+        service = EventOutboxService()
+        service._deliver_event = AsyncMock(return_value=True)
+        expired = await service.publish_event(
+            async_session,
+            event_type="claim_expired",
+            destination="webhook_test",
+            payload={},
+        )
+        current = await service.publish_event(
+            async_session,
+            event_type="claim_current",
+            destination="webhook_test",
+            payload={},
+        )
+        expired.status = EventStatus.PROCESSING
+        expired.updated_at = datetime.utcnow() - service.claim_timeout * 2
+        current.status = EventStatus.PROCESSING
+        current.updated_at = datetime.utcnow()
+        await async_session.commit()
+
+        stats = await service.process_pending_events(async_session)
+
+        await async_session.refresh(expired)
+        await async_session.refresh(current)
+        assert stats["succeeded"] == 1
+        service._deliver_event.assert_awaited_once()
+        assert expired.status == EventStatus.PUBLISHED
+        assert expired.retry_count == 1
+        assert current.status == EventStatus.PROCESSING
+
+    async def test_delivered_events_survive_a_failure_later_in_the_batch(
+        self, async_session
+    ):
+        service = EventOutboxService()
+        first = await service.publish_event(
+            async_session,
+            event_type="sent_before_crash",
+            destination="webhook_test",
+            payload={},
+            priority=EventPriority.HIGH,
+        )
+        second = await service.publish_event(
+            async_session,
+            event_type="crashes_worker",
+            destination="webhook_test",
+            payload={},
+            priority=EventPriority.LOW,
+        )
+        await async_session.commit()
+
+        async def deliver(event):
+            if event.id == second.id:
+                raise SystemExit("worker stopped")
+            return True
+
+        service._deliver_event = AsyncMock(side_effect=deliver)
+        with pytest.raises(SystemExit):
+            await service.process_pending_events(async_session)
+        await async_session.rollback()
+
+        async with get_async_session_maker()() as fresh:
+            stored = {
+                row.id: row.status
+                for row in (
+                    await fresh.execute(
+                        select(EventOutbox).where(
+                            EventOutbox.id.in_([first.id, second.id])
+                        )
+                    )
+                ).scalars()
+            }
+        assert stored[first.id] == EventStatus.PUBLISHED
+        # Claimed and left for reclaim after the claim timeout, not resent now.
+        assert stored[second.id] == EventStatus.PROCESSING

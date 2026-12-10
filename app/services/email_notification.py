@@ -228,13 +228,18 @@ class EmailNotificationService:
             raise EmailNotificationError(f"Failed to queue email notification: {e}")
 
     async def process_outbox_email_notification(
-        self, payload: Dict[str, Any] | str
+        self,
+        payload: Dict[str, Any] | str,
+        *,
+        idempotency_key: Optional[str] = None,
     ) -> bool:
         """
         Process an email notification from the Event Outbox.
 
         This method is called by the outbox processor to deliver
-        email notifications reliably.
+        email notifications reliably. ``idempotency_key`` must be stable for
+        the outbox row so a redelivery after an interrupted attempt is
+        deduplicated by providers that support it.
 
         Returns True if successful, False to trigger retry.
         """
@@ -267,7 +272,9 @@ class EmailNotificationService:
                 return False  # Don't retry malformed payloads
 
             # Deliver via the configured provider (Resend or SendGrid)
-            success = await self._send_email(email_data)
+            success = await self._send_email(
+                email_data, idempotency_key=idempotency_key
+            )
 
             if success:
                 logger.info(
@@ -335,20 +342,33 @@ class EmailNotificationService:
         return email_data
 
     async def _send_email(
-        self, email_data: Union[Dict[str, Any], SendGridEmailData]
+        self,
+        email_data: Union[Dict[str, Any], SendGridEmailData],
+        *,
+        idempotency_key: Optional[str] = None,
     ) -> bool:
-        """Deliver an email via the provider selected by EMAIL_PROVIDER."""
+        """Deliver an email via the provider selected by EMAIL_PROVIDER.
+
+        SendGrid's v3 send API has no idempotency key, so only Resend can
+        deduplicate a redelivery of the same message.
+        """
         data = self._to_dict(email_data)
         provider = (config.EMAIL_PROVIDER or "sendgrid").lower()
         if provider == "resend":
-            return await self._send_email_via_resend(data)
+            return await self._send_email_via_resend(
+                data, idempotency_key=idempotency_key
+            )
         return await self._send_email_via_sendgrid(data)
 
-    async def _send_email_via_resend(self, data: Dict[str, Any]) -> bool:
+    async def _send_email_via_resend(
+        self, data: Dict[str, Any], *, idempotency_key: Optional[str] = None
+    ) -> bool:
         """Send via the Resend HTTP API (async, non-blocking).
 
         Uses html_content when present; otherwise renders a known legacy
-        template id to HTML. Returns True on a 2xx response.
+        template id to HTML. Returns True on a 2xx response. Resend keeps an
+        ``Idempotency-Key`` for 24 hours and answers a repeat with the original
+        result instead of sending again.
         """
         if not config.RESEND_API_KEY:
             logger.warning("Resend API key not configured")
@@ -380,11 +400,15 @@ class EmailNotificationService:
         if headers := data.get("headers"):
             payload["headers"] = headers
 
+        request_headers = {"Authorization": f"Bearer {config.RESEND_API_KEY}"}
+        if idempotency_key:
+            request_headers["Idempotency-Key"] = idempotency_key
+
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
                     "https://api.resend.com/emails",
-                    headers={"Authorization": f"Bearer {config.RESEND_API_KEY}"},
+                    headers=request_headers,
                     json=payload,
                 )
 

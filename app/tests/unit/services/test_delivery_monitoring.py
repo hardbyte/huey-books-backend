@@ -144,3 +144,132 @@ async def test_stalled_queue_warns_without_payloads():
             dead_lettered=0,
             skipped=0,
         )
+
+
+def _queued_event(**overrides) -> EventOutbox:
+    values = dict(
+        id=uuid4(),
+        event_type="webhook",
+        destination="webhook_test",
+        payload={},
+        status=EventStatus.PENDING,
+        retry_count=0,
+        max_retries=2,
+    )
+    values.update(overrides)
+    return EventOutbox(**values)
+
+
+@pytest.mark.asyncio
+async def test_claim_and_each_outcome_commit_before_the_next_delivery():
+    service = EventOutboxService()
+    events = [_queued_event(), _queued_event()]
+    service._get_events_ready_for_processing = AsyncMock(return_value=events)
+    db = AsyncMock()
+    commits_seen_at_delivery = []
+
+    async def deliver(event):
+        assert event.status == EventStatus.PROCESSING
+        commits_seen_at_delivery.append(db.commit.await_count)
+        return True
+
+    service._deliver_event = AsyncMock(side_effect=deliver)
+    with patch(
+        "app.services.event_outbox_service.get_outbox_health",
+        AsyncMock(return_value=OutboxHealth(0, 0, 0)),
+    ):
+        stats = await service.process_pending_events(db)
+
+    # The claim commits before the first send, and the first outcome commits
+    # before the second send, so a crash cannot roll back a sent message.
+    assert commits_seen_at_delivery == [1, 2]
+    assert stats["succeeded"] == 2
+    assert all(event.status == EventStatus.PUBLISHED for event in events)
+
+
+@pytest.mark.asyncio
+async def test_expired_claim_counts_as_an_attempt_and_is_redelivered():
+    service = EventOutboxService()
+    event = _queued_event(
+        status=EventStatus.PROCESSING,
+        updated_at=datetime.utcnow() - timedelta(hours=1),
+    )
+    service._get_events_ready_for_processing = AsyncMock(return_value=[event])
+    service._deliver_event = AsyncMock(return_value=True)
+    with patch(
+        "app.services.event_outbox_service.get_outbox_health",
+        AsyncMock(return_value=OutboxHealth(0, 0, 0)),
+    ):
+        stats = await service.process_pending_events(AsyncMock())
+
+    service._deliver_event.assert_awaited_once_with(event)
+    assert event.retry_count == 1
+    assert event.status == EventStatus.PUBLISHED
+    assert stats["succeeded"] == 1
+
+
+@pytest.mark.asyncio
+async def test_repeatedly_interrupted_email_is_dead_lettered_without_resending():
+    service = EventOutboxService()
+    event = _queued_event(
+        event_type="email_notification",
+        destination="email:marketing",
+        payload={"email_type": "marketing", "email_data": {"to_emails": ["a@b.c"]}},
+        status=EventStatus.PROCESSING,
+        updated_at=datetime.utcnow() - timedelta(hours=1),
+        retry_count=2,
+        max_retries=2,
+    )
+    service._get_events_ready_for_processing = AsyncMock(return_value=[event])
+    service._deliver_event = AsyncMock(return_value=True)
+    with (
+        patch(
+            "app.services.event_outbox_service.get_outbox_health",
+            AsyncMock(return_value=OutboxHealth(0, 0, 0)),
+        ),
+        patch("app.services.event_outbox_service.logger"),
+    ):
+        stats = await service.process_pending_events(AsyncMock())
+
+    service._deliver_event.assert_not_awaited()
+    assert event.status == EventStatus.DEAD_LETTER
+    assert event.payload == {"email_type": "marketing", "redacted": True}
+    assert stats["dead_lettered"] == 1
+    assert stats["processed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_ready_query_reclaims_only_expired_processing_claims():
+    db = AsyncMock()
+    result = Mock()
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    await EventOutboxService()._get_events_ready_for_processing(db)
+    sql = str(
+        db.execute.call_args.args[0].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "'PROCESSING'" in sql
+    assert "updated_at <" in sql
+
+
+@pytest.mark.asyncio
+async def test_email_delivery_uses_the_outbox_row_as_idempotency_key():
+    service = EventOutboxService()
+    event = _queued_event(
+        event_type="email_notification",
+        destination="email:marketing",
+        payload={"email_type": "marketing", "email_data": {"to_emails": ["a@b.c"]}},
+    )
+    email_service = Mock()
+    email_service.process_outbox_email_notification = AsyncMock(return_value=True)
+    with patch(
+        "app.services.email_notification.create_email_notification_service",
+        return_value=email_service,
+    ):
+        assert await service._deliver_email(event) is True
+
+    email_service.process_outbox_email_notification.assert_awaited_once_with(
+        event.payload, idempotency_key=f"outbox-email/{event.id}"
+    )

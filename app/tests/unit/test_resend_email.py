@@ -152,3 +152,37 @@ async def test_dispatch_routes_to_resend(monkeypatch):
         {"to_emails": ["a@b.com"], "subject": "x", "html_content": "<p>x</p>"}
     )
     assert ok is True
+
+
+@pytest.mark.asyncio
+async def test_resend_sends_idempotency_key_when_given(monkeypatch):
+    monkeypatch.setattr(email_notification.config, "RESEND_API_KEY", "re_test")
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["key"] = request.headers.get("idempotency-key")
+        return httpx.Response(200, json={"id": "email_789"})
+
+    _mock_httpx(monkeypatch, handler)
+    ok = await _service()._send_email_via_resend(
+        {"to_emails": ["a@b.com"], "html_content": "<p>x</p>"},
+        idempotency_key="outbox-email/123",
+    )
+    assert ok is True
+    assert captured["key"] == "outbox-email/123"
+
+
+@pytest.mark.asyncio
+async def test_resend_omits_idempotency_key_by_default(monkeypatch):
+    monkeypatch.setattr(email_notification.config, "RESEND_API_KEY", "re_test")
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["has_key"] = "idempotency-key" in request.headers
+        return httpx.Response(200, json={"id": "email_790"})
+
+    _mock_httpx(monkeypatch, handler)
+    await _service()._send_email_via_resend(
+        {"to_emails": ["a@b.com"], "html_content": "<p>x</p>"}
+    )
+    assert captured["has_key"] is False
