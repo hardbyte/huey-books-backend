@@ -142,10 +142,9 @@ class TestChatAPI:
 
         data = response.json()
         assert "version" in data
-        assert "database_revision" in data
+        assert "cloud_run_revision" in data
 
         print(f"\\n📋 API Version: {data['version']}")
-        print(f"   Database Revision: {data['database_revision']}")
 
     def test_chat_session_with_published_flow(self, client):
         """✅ Chat sessions can be started with published flows."""
@@ -194,14 +193,12 @@ class TestSystemHealth:
     """Test overall system health and functionality."""
 
     def test_database_schema_correct(self, client):
-        """✅ Database version endpoint is accessible."""
-        response = client.get("/v1/version")
+        """✅ Database health endpoint reports the migration revision."""
+        response = client.get("/v1/healthcheck/db")
         assert response.status_code == 200
 
         data = response.json()
-        # Just verify the endpoint returns a valid revision, don't hardcode specific values
-        assert "database_revision" in data
-        assert data["database_revision"] is not None
+        assert data["database_revision"]
         print(f"\\n✅ Database at migration: {data['database_revision']}")
 
     def test_api_endpoints_properly_configured(self, client):
@@ -229,7 +226,9 @@ class TestSystemHealth:
         assert response.status_code == 200
         version_data = response.json()
         print(f"\\n✅ API Status: Running v{version_data['version']}")
-        print(f"   Database: {version_data['database_revision']}")
+        database_health = client.get("/v1/healthcheck/db")
+        assert database_health.status_code == 200
+        print(f"   Database: {database_health.json()['database_revision']}")
 
         # 2. Verify authentication works
         print("\\n🔐 Authentication System:")
