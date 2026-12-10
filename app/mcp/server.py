@@ -221,6 +221,7 @@ async def search_books(
             query_param=query,
             pagination=PaginatedQueryParams(skip=0, limit=min(limit, 25)),
             author_id=None,
+            ranking=get_settings().SEARCH_RANKING,
         )
         return [w.model_dump(mode="json") for w in results]
 

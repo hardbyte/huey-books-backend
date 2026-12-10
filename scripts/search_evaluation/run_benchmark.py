@@ -126,6 +126,14 @@ def statements(scope_id: int | None, query: str) -> dict[str, tuple[str, dict]]:
           SELECT work_id,score FROM scored WHERE score<0 ORDER BY score,work_id LIMIT 10""",
             params,
         ),
+        "bm25_fts_popularity": (
+            select.format(
+                score=f"-({score}) * (1 + log(1 + greatest(d.frequency,0)))",
+                predicate=f"d.document @@ {fts}",
+                order="score DESC,d.work_id",
+            ),
+            params,
+        ),
         "bm25_fts_prefilter": (
             f"""WITH eligible AS MATERIALIZED (SELECT d.work_id,d.content FROM documents d WHERE {eligibility} AND d.document @@ {fts})
           SELECT work_id,content <@> to_bm25query(%(query)s,'documents_bm25') AS score FROM eligible
