@@ -5,6 +5,7 @@ Events are persisted with business data and delivered by the background processo
 
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -27,6 +28,7 @@ from app.repositories.outbox import get_outbox_health, slack_destination
 logger = get_logger()
 
 MAX_WEBHOOK_TIMEOUT_SECONDS = 120
+MAX_DELIVERY_SECONDS = 300
 
 # HTTP client for webhook delivery (singleton)
 _http_client: Optional[httpx.AsyncClient] = None
@@ -218,10 +220,10 @@ class EventOutboxService:
             if event is None:
                 break
             events.append(event)
+            stats["processed"] += 1
             if event.status == EventStatus.DEAD_LETTER:
                 stats["dead_lettered"] += 1
                 continue
-            stats["processed"] += 1
 
             try:
                 # Attempt delivery
@@ -230,7 +232,12 @@ class EventOutboxService:
                     await self._publish_flow_audit(db, event)
                     success = True
                 else:
-                    success = await self._deliver_event(event)
+                    # Bounded well inside the claim timeout so a slow delivery
+                    # is never reclaimed and sent again while still running.
+                    success = await asyncio.wait_for(
+                        self._deliver_event(event),
+                        timeout=MAX_DELIVERY_SECONDS,
+                    )
 
                 if success:
                     if not is_flow_audit:

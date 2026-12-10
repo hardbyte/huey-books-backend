@@ -238,7 +238,7 @@ async def test_repeatedly_interrupted_email_is_dead_lettered_without_resending()
     assert event.status == EventStatus.DEAD_LETTER
     assert event.payload == {"email_type": "marketing", "redacted": True}
     assert stats["dead_lettered"] == 1
-    assert stats["processed"] == 0
+    assert stats["processed"] == 1
 
 
 @pytest.mark.asyncio
@@ -260,3 +260,30 @@ async def test_email_delivery_uses_the_outbox_row_as_idempotency_key():
     email_service.process_outbox_email_notification.assert_awaited_once_with(
         event.payload, idempotency_key=f"outbox-email/{event.id}"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_delivery_that_overruns_is_a_failed_attempt():
+    import asyncio
+
+    service = EventOutboxService()
+    event = _queued_event()
+    service._get_events_ready_for_processing = AsyncMock(side_effect=[[event], []])
+
+    async def hang(_event):
+        await asyncio.sleep(10)
+        return True
+
+    service._deliver_event = AsyncMock(side_effect=hang)
+    with (
+        patch("app.services.event_outbox_service.MAX_DELIVERY_SECONDS", 0.01),
+        patch(
+            "app.services.event_outbox_service.get_outbox_health",
+            AsyncMock(return_value=OutboxHealth(0, 0, 0)),
+        ),
+    ):
+        stats = await service.process_pending_events(AsyncMock())
+
+    assert stats["failed"] == 1
+    assert event.status == EventStatus.FAILED
+    assert event.retry_count == 1
