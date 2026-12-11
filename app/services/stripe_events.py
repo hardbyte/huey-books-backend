@@ -8,6 +8,7 @@ import stripe
 from sqlalchemy import exists, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from stripe import Customer as StripeCustomer
+from stripe import Invoice as StripeInvoice
 from stripe import Price as StripePrice
 from stripe import Product as StripeProduct
 from stripe import Subscription as StripeSubscription
@@ -564,6 +565,10 @@ def _grant_net_terms_for_renewal_invoice(
         and local_subscription.expiration >= grant_until
     ):
         # Already paid: invoice.paid was delivered first.
+        return
+    # Event order is not guaranteed: a void or write-off delivered before this
+    # event would otherwise be undone by a grant from its stale "open" payload.
+    if _sget(StripeInvoice.retrieve(invoice_id), "status") != "open":
         return
     school = lock_school_access_sync(session, local_subscription.school_id)
     if school is None:

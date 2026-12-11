@@ -57,6 +57,20 @@ def _stripe_customer_lookup(monkeypatch):
     monkeypatch.setattr("app.services.stripe_events.StripeCustomer", customer)
 
 
+@pytest.fixture(autouse=True)
+def stripe_invoice_status(monkeypatch):
+    """The live status Stripe reports for any invoice; tests can change it."""
+    status = {"value": "open"}
+    invoice = Mock()
+    invoice.retrieve.side_effect = lambda invoice_id: {
+        "id": invoice_id,
+        "object": "invoice",
+        "status": status["value"],
+    }
+    monkeypatch.setattr("app.services.stripe_events.StripeInvoice", invoice)
+    return status
+
+
 def _configure_stripe(monkeypatch):
     settings = school_billing_module.settings
     monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test")
@@ -527,3 +541,34 @@ def test_finalized_invoice_without_a_renewal_gap_grants_nothing(
         ).scalar_one_or_none()
         is None
     )
+
+
+def test_delayed_finalized_event_does_not_revive_a_voided_renewal_invoice(
+    session, test_school, stripe_invoice_status
+):
+    now = datetime.utcnow().replace(microsecond=0)
+    subscription_id = _seed_paid_invoice_subscription(
+        session, test_school, expiration=now - timedelta(minutes=30)
+    )
+    test_school.state = SchoolState.INACTIVE
+    session.commit()
+    invoice = _open_cycle_invoice(
+        session, subscription_id, due=now + timedelta(days=30)
+    )
+    stripe_invoice_status["value"] = "void"
+
+    process_stripe_event(
+        "invoice.finalized",
+        invoice,
+        event_id=f"evt_{uuid4().hex}",
+        event_created=int(now.timestamp()),
+    )
+
+    session.expire_all()
+    assert (
+        session.get(
+            Subscription, invoice_pending_grant_id(test_school.wriveted_identifier)
+        )
+        is None
+    )
+    assert session.get(School, test_school.id).state == SchoolState.INACTIVE
