@@ -144,6 +144,10 @@ class SchoolSponsorship(Base):
             "status IN ('offered', 'accepted', 'declined', 'withdrawn', 'expired', 'ended')",
             name="ck_school_sponsorship_status",
         ),
+        CheckConstraint(
+            "school_id IS NOT NULL OR purpose IS NOT NULL",
+            name="ck_school_sponsorship_school_or_purpose",
+        ),
         Index(
             "uq_school_sponsorship_one_accepted_per_school",
             "school_id",
@@ -170,13 +174,22 @@ class SchoolSponsorship(Base):
         index=True,
     )
     billing_account: Mapped[BillingAccount] = relationship(BillingAccount)
-    school_id: Mapped[UUID] = mapped_column(
+    # Null while a sponsorship earmarked for a purpose waits for staff to
+    # place it with a school.
+    school_id: Mapped[UUID | None] = mapped_column(
         ForeignKey(
             "schools.wriveted_identifier",
             name="fk_school_sponsorship_school",
             ondelete="CASCADE",
         )
     )
+    purpose: Mapped[str | None] = mapped_column(String(200))
+    # Prices an unplaced sponsorship, which has no school to take it from.
+    country_code: Mapped[str | None] = mapped_column(String(3))
+    # The subscription that funds an unplaced sponsorship. Once placed, the
+    # school's subscriptions row carries it like any sponsored subscription.
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String, unique=True)
+    paid_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20))
     message: Mapped[str | None] = mapped_column(String(1000))
     offered_by: Mapped[UUID | None] = mapped_column(

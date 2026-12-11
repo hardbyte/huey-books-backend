@@ -46,6 +46,7 @@ from app.services.billing_accounts import (
     resolve_account,
 )
 from app.services.email_notification import EmailType, send_email_reliable
+from app.services import sponsor_purposes
 from app.services.school_access import lock_school_access_async
 from app.services.school_billing import (
     SchoolBillingConflictError,
@@ -177,7 +178,7 @@ async def _school_is_covered_by_others(
 
 async def _views(
     session: AsyncSession,
-    rows: list[tuple[SchoolSponsorship, School, BillingAccount]],
+    rows: list[tuple[SchoolSponsorship, School | None, BillingAccount]],
     *,
     for_sponsor: bool,
 ) -> list[SponsorshipOut]:
@@ -198,6 +199,10 @@ async def _views(
             [s for s in subscriptions if s.school_sponsorship_id == sponsorship.id],
             now,
         )
+        if school is None and sponsorship.paid_through is not None:
+            # An unplaced sponsorship has no subscriptions row yet.
+            paid_through = sponsorship.paid_through
+            paying = "paying" if paid_through > now else "lapsed"
         attempts = [
             attempt
             for attempt in all_attempts
@@ -210,8 +215,9 @@ async def _views(
                 status=_effective_status(sponsorship, now),
                 paying=paying,
                 paid_through=paid_through,
-                school_id=school.wriveted_identifier,
-                school_name=school.name,
+                school_id=school.wriveted_identifier if school else None,
+                school_name=school.name if school else None,
+                purpose=sponsorship.purpose,
                 billing_account_id=account.id,
                 sponsor_name=account.display_name,
                 message=sponsorship.message,
@@ -344,10 +350,16 @@ async def offer(
     actor: User,
     account_id: UUID,
     *,
-    school_uuid: UUID,
+    school_uuid: UUID | None,
     message: str | None,
+    purpose: str | None = None,
+    country_code: str | None = None,
 ) -> SponsorshipOut:
     account = await resolve_account(session, actor, account_id)
+    if school_uuid is None:
+        return await _start_purpose(
+            session, actor, account, purpose, country_code, message
+        )
     school = await _school_by_uuid(session, school_uuid)
     if school is None:
         raise WorkspaceNotFound("School not found")
@@ -415,6 +427,52 @@ async def offer(
     return (await _views(session, [(existing, school, account)], for_sponsor=True))[0]
 
 
+async def _start_purpose(
+    session: AsyncSession,
+    actor: User,
+    account: BillingAccount,
+    purpose: str | None,
+    country_code: str | None,
+    message: str | None,
+) -> SponsorshipOut:
+    purpose = (purpose or "").strip()
+    if not purpose:
+        raise WorkspaceInvalid(
+            "Choose a school or describe what the sponsorship is for"
+        )
+    await billing_account_repository.get(session, account.id, for_update=True)
+    if (
+        await school_sponsorship_repository.count_unpaid_for_account(
+            session, account.id
+        )
+        >= MAX_UNPAID_SPONSORSHIPS_PER_ACCOUNT
+    ):
+        raise WorkspaceConflict(
+            "This account has too many unpaid sponsorships; pay for or "
+            "withdraw some first"
+        )
+    now = _now()
+    sponsorship = SchoolSponsorship(
+        billing_account_id=account.id,
+        school_id=None,
+        purpose=purpose,
+        country_code=(country_code or "").upper() or None,
+        status=SchoolSponsorshipStatus.OFFERED,
+        message=(message or "").strip() or None,
+        offered_by=actor.id,
+        offered_at=now,
+        expires_at=now + OFFER_VALID_FOR,
+    )
+    await school_sponsorship_repository.add(session, sponsorship)
+    await session.commit()
+    logger.info(
+        "Purpose sponsorship started",
+        school_sponsorship_id=str(sponsorship.id),
+        billing_account_id=str(account.id),
+    )
+    return (await _views(session, [(sponsorship, None, account)], for_sponsor=True))[0]
+
+
 async def list_for_account(
     session: AsyncSession,
     actor: User,
@@ -453,7 +511,8 @@ async def _lock(
     session: AsyncSession, sponsorship: SchoolSponsorship
 ) -> SchoolSponsorship:
     """Serialise with billing attempts, which lock the school first."""
-    await lock_school_access_async(session, sponsorship.school_id)
+    if sponsorship.school_id is not None:
+        await lock_school_access_async(session, sponsorship.school_id)
     locked = await school_sponsorship_repository.get(
         session, sponsorship.id, for_update=True
     )
@@ -482,13 +541,21 @@ async def withdraw(
     )
     if sponsorship.status not in OPEN_SPONSORSHIP_STATUSES:
         raise WorkspaceConflict("This sponsorship is no longer open")
+    if sponsorship.school_id is None and sponsorship.stripe_subscription_id:
+        raise WorkspaceConflict(
+            "This sponsorship is paid; stop renewal from your billing portal"
+        )
     await _require_not_paying(
         session, sponsorship, action="stop renewal from your billing portal"
     )
     was_accepted = sponsorship.status == SchoolSponsorshipStatus.ACCEPTED
     sponsorship.status = SchoolSponsorshipStatus.WITHDRAWN
     sponsorship.ended_at = _now()
-    school = await _school_by_uuid(session, sponsorship.school_id)
+    school = (
+        await _school_by_uuid(session, sponsorship.school_id)
+        if sponsorship.school_id is not None
+        else None
+    )
     if was_accepted and school is not None:
         await _email(
             session,
@@ -645,6 +712,11 @@ async def _payable(
     sponsorship = await _sponsorship_of_account(session, account, sponsorship_id)
     if _effective_status(sponsorship, _now()) not in OPEN_SPONSORSHIP_STATUSES:
         raise WorkspaceConflict("This sponsorship is no longer open")
+    if sponsorship.school_id is None:
+        raise WorkspaceConflict(
+            "A sponsorship for a purpose is paid by card; pick a school to pay "
+            "by invoice"
+        )
     school = await _school_by_uuid(session, sponsorship.school_id)
     if school is None:
         raise WorkspaceNotFound("School not found")
@@ -662,6 +734,12 @@ async def start_checkout(
     *,
     client_idempotency_key: str | None,
 ) -> SchoolBillingStartResult:
+    account = await resolve_account(session, actor, account_id)
+    unplaced = await _sponsorship_of_account(session, account, sponsorship_id)
+    if unplaced.school_id is None:
+        if _effective_status(unplaced, _now()) != SchoolSponsorshipStatus.OFFERED:
+            raise WorkspaceConflict("This sponsorship is no longer open")
+        return await sponsor_purposes.start_purpose_checkout(session, account, unplaced)
     sponsorship, school = await _payable(session, actor, account_id, sponsorship_id)
     try:
         return await create_school_checkout_session(
@@ -709,6 +787,31 @@ async def start_invoice(
         )
     except SchoolBillingConflictError as error:
         raise WorkspaceConflict(str(error)) from error
+
+
+async def list_unplaced(session: AsyncSession, actor: User) -> list[SponsorshipOut]:
+    rows = []
+    for sponsorship in await sponsor_purposes.list_unplaced(session, actor):
+        account = await billing_account_repository.get(
+            session, sponsorship.billing_account_id
+        )
+        rows.append((sponsorship, None, account))
+    return await _views(session, rows, for_sponsor=False)
+
+
+async def place(
+    session: AsyncSession, actor: User, sponsorship_id: UUID, school_uuid: UUID
+) -> SponsorshipOut:
+    sponsorship = await sponsor_purposes.place(
+        session, actor, sponsorship_id, school_uuid
+    )
+    school = await _school_by_uuid(session, school_uuid)
+    account = await billing_account_repository.get(
+        session, sponsorship.billing_account_id
+    )
+    return (await _views(session, [(sponsorship, school, account)], for_sponsor=False))[
+        0
+    ]
 
 
 __all__ = [

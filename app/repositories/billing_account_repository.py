@@ -220,10 +220,10 @@ class SchoolSponsorshipRepository:
         status: SchoolSponsorshipStatus | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[tuple[SchoolSponsorship, School]]:
+    ) -> list[tuple[SchoolSponsorship, School | None]]:
         query = (
             select(SchoolSponsorship, School)
-            .join(
+            .outerjoin(
                 School,
                 School.wriveted_identifier == SchoolSponsorship.school_id,
             )

@@ -25,6 +25,7 @@ from app.models.billing_account import (
     SchoolSponsorshipStatus,
 )
 from app.models.event import EventSlackChannel
+from app.services.sponsor_purposes import handle_purpose_sponsorship_event
 from app.models.product import Product
 from app.models.school import SchoolState
 from app.models.school_billing import (
@@ -123,6 +124,8 @@ def process_stripe_event(
         if claimed_event_id is None:
             logger.info("Ignoring duplicate Stripe event", event_id=receipt_key)
             return {"status": "duplicate"}
+        if handle_purpose_sponsorship_event(session, event_type, event_data):
+            return {"status": "processed"}
         if not _handle_durable_school_billing_event(
             session, event_type, event_data, event_created_at
         ):

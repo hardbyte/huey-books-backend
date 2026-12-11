@@ -46,14 +46,18 @@ INVOICE_PREPARATION_FAILURE_MESSAGE = (
 )
 
 
-def select_school_price_id(school: School) -> str:
+def select_price_id_for_country(country_code: str | None) -> str:
     settings = get_settings()
     if not settings.STRIPE_SCHOOL_PRICE_IDS:
         raise ValueError("STRIPE_SCHOOL_PRICE_IDS is not configured")
     return (
-        settings.STRIPE_SCHOOL_PRICE_IDS_BY_COUNTRY.get(school.country_code)
+        settings.STRIPE_SCHOOL_PRICE_IDS_BY_COUNTRY.get(country_code)
         or settings.STRIPE_SCHOOL_PRICE_IDS[0]
     )
+
+
+def select_school_price_id(school: School) -> str:
+    return select_price_id_for_country(school.country_code)
 
 
 def _build_offer(price_id: str, price_info: StripePriceInfo) -> SchoolBillingOffer:

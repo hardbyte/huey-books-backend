@@ -24,6 +24,7 @@ from app.schemas.billing_account import (
     SponsorshipDecision,
     SponsorshipOfferIn,
     SponsorshipOut,
+    SponsorshipPlaceIn,
 )
 from app.schemas.school_billing import SchoolBillingStartResult
 from app.services import billing_accounts, school_sponsorships
@@ -176,9 +177,15 @@ async def list_account_sponsorships(
 async def offer_sponsorship(
     account_id: UUID, body: SponsorshipOfferIn, session: DBSessionDep, actor: Actor
 ):
-    """Offer to pay for a school. Nothing is charged until the school accepts."""
+    """Start paying for a school, or for a purpose staff will place with one."""
     offered = await school_sponsorships.offer(
-        session, actor, account_id, school_uuid=body.school_id, message=body.message
+        session,
+        actor,
+        account_id,
+        school_uuid=body.school_id,
+        message=body.message,
+        purpose=body.purpose,
+        country_code=body.country_code,
     )
     await trigger_email_delivery_async()
     return offered
@@ -217,7 +224,7 @@ async def start_sponsorship_checkout(
             sponsorship_id,
             client_idempotency_key=idempotency_key,
         )
-    except SchoolBillingError as error:
+    except (SchoolBillingError, billing_accounts.BillingProviderError) as error:
         raise _provider_unavailable(error) from error
 
 
@@ -281,3 +288,26 @@ async def answer_school_sponsorship(
     )
     await trigger_email_delivery_async()
     return answered
+
+
+@router.get("/sponsorships/unplaced", response_model=list[SponsorshipOut])
+async def list_unplaced_sponsorships(session: DBSessionDep, actor: Actor):
+    """Paid sponsorships earmarked for a purpose, waiting for staff to place."""
+    return await school_sponsorships.list_unplaced(session, actor)
+
+
+@router.post("/sponsorships/{sponsorship_id}/place", response_model=SponsorshipOut)
+async def place_sponsorship(
+    sponsorship_id: UUID,
+    body: SponsorshipPlaceIn,
+    session: DBSessionDep,
+    actor: Actor,
+):
+    try:
+        placed = await school_sponsorships.place(
+            session, actor, sponsorship_id, body.school_id
+        )
+    except billing_accounts.BillingProviderError as error:
+        raise _provider_unavailable(error) from error
+    await trigger_email_delivery_async()
+    return placed

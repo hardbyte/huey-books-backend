@@ -135,7 +135,10 @@ def world(session):
     )
     session.execute(delete(Subscription).where(Subscription.school_id.in_(school_ids)))
     session.execute(
-        delete(SchoolSponsorship).where(SchoolSponsorship.school_id.in_(school_ids))
+        delete(SchoolSponsorship).where(
+            SchoolSponsorship.school_id.in_(school_ids)
+            | SchoolSponsorship.billing_account_id.in_(accounts)
+        )
     )
     session.execute(
         delete(BillingAccountMember).where(
@@ -814,3 +817,144 @@ def test_renewal_reminder_goes_to_the_sponsor(session, world):
         )
     emails = _emails_with_subject(session, f"sponsorship of {w.school.name}")
     assert [email["to_emails"] for email in emails] == [["parent@payer.test"]]
+
+
+@pytest.mark.asyncio
+@patch("app.services.sponsor_purposes.stripe")
+@patch("app.services.school_billing.stripe")
+async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
+    mock_stripe,
+    purpose_stripe,
+    async_client,
+    session,
+    world,
+    test_wrivetedadmin_account,
+):
+    w = world
+    purpose_stripe.StripeError = stripe.StripeError
+    account = await _person_account(async_client, w, w.parent)
+    started = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(w.parent),
+        json={"purpose": "A school that needs it", "country_code": "ata"},
+    )
+    assert started.status_code == 201, started.text
+    sponsorship = started.json()
+    assert sponsorship["school_id"] is None
+    assert sponsorship["purpose"] == "A school that needs it"
+
+    # Neither side of the request can leave out both a school and a purpose.
+    empty = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(w.parent),
+        json={"message": "hi"},
+    )
+    assert empty.status_code == 422
+
+    mock_stripe.Customer.create.return_value = Mock(id="cus_purpose")
+    purpose_stripe.checkout.Session.create.return_value = Mock(
+        id="cs_purpose", url="https://checkout.test/purpose"
+    )
+    checkout = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/checkout",
+        headers=w.headers(w.parent),
+    )
+    assert checkout.status_code == 200, checkout.text
+    assert checkout.json()["checkout_url"] == "https://checkout.test/purpose"
+    _, params = purpose_stripe.checkout.Session.create.call_args
+    assert params["customer"] == "cus_purpose"
+    assert params["metadata"]["kind"] == "sponsor_purpose"
+    assert params["idempotency_key"] == f"purpose-checkout:{sponsorship['id']}"
+    invoice = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}"
+        "/invoice-subscription",
+        headers=w.headers(w.parent),
+        json={"billing_email": "accounts@example.com"},
+    )
+    assert invoice.status_code == 409
+
+    period_end = int((datetime.utcnow() + timedelta(days=365)).timestamp())
+    metadata = {
+        "kind": "sponsor_purpose",
+        "school_sponsorship_id": sponsorship["id"],
+        "billing_account_id": account["id"],
+    }
+    process_stripe_event(
+        "invoice.paid",
+        {
+            "id": "in_purpose",
+            "object": "invoice",
+            "customer": "cus_purpose",
+            "parent": {
+                "subscription_details": {
+                    "subscription": "sub_purpose",
+                    "metadata": metadata,
+                }
+            },
+            "lines": {"data": [{"period": {"end": period_end}}]},
+        },
+        event_id=f"evt_{uuid4().hex}",
+        event_created=int(datetime.utcnow().timestamp()),
+    )
+    session.expire_all()
+    stored = session.get(SchoolSponsorship, sponsorship["id"])
+    assert stored.status == "accepted"
+    assert stored.stripe_subscription_id == "sub_purpose"
+    assert stored.school_id is None
+    # Nothing reaches a school until staff place it.
+    assert session.get(Subscription, "sub_purpose") is None
+
+    listed = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(w.parent),
+    )
+    assert listed.json()[0]["paying"] == "paying"
+    withdraw = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/withdraw",
+        headers=w.headers(w.parent),
+    )
+    assert withdraw.status_code == 409
+
+    staff = w.headers(test_wrivetedadmin_account)
+    for user in (w.parent, w.school_admin):
+        refused = await async_client.get(
+            "/v1/sponsorships/unplaced", headers=w.headers(user)
+        )
+        assert refused.status_code == 404
+    unplaced = await async_client.get("/v1/sponsorships/unplaced", headers=staff)
+    assert sponsorship["id"] in [row["id"] for row in unplaced.json()]
+
+    purpose_stripe.Subscription.modify.return_value = {
+        "id": "sub_purpose",
+        "status": "active",
+        "collection_method": "charge_automatically",
+        "items": {"data": [{"price": {"id": PRICE_ID}}]},
+    }
+    placed = await async_client.post(
+        f"/v1/sponsorships/{sponsorship['id']}/place",
+        headers=staff,
+        json={"school_id": str(w.school.wriveted_identifier)},
+    )
+    assert placed.status_code == 200, placed.text
+    assert placed.json()["school_id"] == str(w.school.wriveted_identifier)
+    _, modified = purpose_stripe.Subscription.modify.call_args
+    assert modified["metadata"] == {
+        "wriveted_school_id": str(w.school.wriveted_identifier)
+    }
+
+    session.expire_all()
+    subscription = session.get(Subscription, "sub_purpose")
+    assert subscription.school_id == w.school.wriveted_identifier
+    assert str(subscription.billing_account_id) == account["id"]
+    assert subscription.paid_at is not None and subscription.is_active
+    assert session.get(School, w.school.id).state == SchoolState.ACTIVE
+    assert _emails_with_subject(session, f"is paying for {w.school.name}")
+    assert _emails_with_subject(session, f"now supports {w.school.name}")
+
+    # Placed once; the school's later events take the ordinary path.
+    again = await async_client.post(
+        f"/v1/sponsorships/{sponsorship['id']}/place",
+        headers=staff,
+        json={"school_id": str(w.payer_school.wriveted_identifier)},
+    )
+    assert again.status_code == 409

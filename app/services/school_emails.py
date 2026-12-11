@@ -327,6 +327,33 @@ def render_sponsorship_declined_after_payment_html(
     )
 
 
+def render_sponsor_purpose_funded_html(sponsor_name: str, purpose: str) -> str:
+    """Sent to a sponsor, and to staff, when a sponsorship for a purpose is paid."""
+    return _shell(
+        f"<h2>Thank you, {escape(sponsor_name)}</h2>"
+        "<p>Hi there,</p>"
+        "<p>Your Huey Books sponsorship is paid. You asked for it to go to "
+        f"<em>{escape(purpose)}</em>. The Huey Books team will choose a school "
+        "and email you when it starts.</p>"
+        "<p>Thank you,<br>The Huey Books team</p>"
+    )
+
+
+def render_sponsor_purpose_placed_html(
+    school_name: str, purpose: str, paid_until: Optional[str]
+) -> str:
+    """Sent to a sponsor when staff place their sponsorship with a school."""
+    until = f" until {escape(paid_until)}" if paid_until else ""
+    return _shell(
+        f"<h2>Your sponsorship now supports {escape(school_name)}</h2>"
+        "<p>Hi there,</p>"
+        f"<p>We have placed your sponsorship for <em>{escape(purpose)}</em> with "
+        f"{escape(school_name)}, which now has Huey Books{until}. It renews "
+        "automatically while you keep sponsoring.</p>"
+        "<p>Thank you,<br>The Huey Books team</p>"
+    )
+
+
 def render_sponsorship_response_html(
     school_name: str, accepted: bool, account_url: str
 ) -> str:

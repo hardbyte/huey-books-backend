@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.models.billing_account import BillingAccountOwnerKind
 from app.models.school_billing import SchoolBillingAttemptStatus, SchoolBillingMethod
@@ -46,8 +46,18 @@ class BillingAccountMemberIn(BaseModel):
 
 
 class SponsorshipOfferIn(BaseModel):
-    school_id: UUID
+    """A school to pay for, or a purpose for Huey Books to place it against."""
+
+    school_id: UUID | None = None
+    purpose: str | None = Field(default=None, max_length=200)
+    country_code: str | None = Field(default=None, min_length=2, max_length=3)
     message: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _school_or_purpose(self):
+        if self.school_id is None and not (self.purpose or "").strip():
+            raise ValueError("Choose a school or describe a purpose")
+        return self
 
 
 class SponsorInvoiceIn(BaseModel):
@@ -61,6 +71,10 @@ SponsorshipState = Literal[
 ]
 PayingState = Literal["paying", "lapsed", "not_started"]
 SponsorshipDecision = Literal["accept", "decline", "end"]
+
+
+class SponsorshipPlaceIn(BaseModel):
+    school_id: UUID
 
 
 class SponsorshipAttemptBrief(BaseModel):
@@ -77,8 +91,9 @@ class SponsorshipOut(BaseModel):
     status: SponsorshipState
     paying: PayingState
     paid_through: datetime | None = None
-    school_id: UUID
-    school_name: str
+    school_id: UUID | None = None
+    school_name: str | None = None
+    purpose: str | None = None
     billing_account_id: UUID
     sponsor_name: str
     message: str | None = None
