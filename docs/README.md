@@ -11,7 +11,7 @@ test totals or rollout evidence into architecture descriptions.
 | What do usage/UX/business metrics mean, and what may we retain? | [Analytics architecture](analytics.md) |
 | What does the educator dashboard actually promise? | [School Insights](school-insights.md) |
 | Is session replay the same as distributed tracing? | [Session replay](design-session-replay.md): separate sensitive support feature with capture gaps |
-| Who owns sites, education records and billing? | [Target schema](organisation-target-schema.md), [entitlements](organisation-entitlements.md), [billing](school-billing.md) |
+| Who owns sites, education records and billing? | [Target schema](organisation-target-schema.md), [entitlements](organisation-entitlements.md), [billing](school-billing.md), [billing accounts and sponsorship](billing-accounts-and-sponsorship.md) |
 | How are identifiers named? | [Identifier naming](identifier-naming.md) |
 | How are agents and human book reviews supported? | [Librarian MCP](librarian-mcp.md), [AI-assisted labels](ai-assisted-labels.md) |
 

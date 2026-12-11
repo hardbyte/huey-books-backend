@@ -207,6 +207,10 @@ wriveted_identifier`), never to the payer. Anyone who completes it funds that
 school's subscription; the subscription attaches to the school regardless of who
 paid. Bulk multi-school sponsorship in one transaction is future work.
 
+A sponsor that wants to pay from its own billing account, with the school's
+consent, uses a sponsorship offer instead; see
+[Billing accounts and school sponsorship](billing-accounts-and-sponsorship.md).
+
 ## Config
 
 - `EMAIL_PROVIDER` — `resend` (prod) or `sendgrid` (fallback).
