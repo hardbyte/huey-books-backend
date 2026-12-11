@@ -174,6 +174,11 @@ def test_overlapping_runs_queue_each_user_once(session, test_school):
     assert len(_campaign_rows(session, name)) == 1
 
 
+def test_campaign_names_cannot_collide_through_separators():
+    with pytest.raises(ValueError):
+        campaign.correlation_id("xmas:2026", uuid.uuid4())
+
+
 def test_test_send_goes_only_to_the_reviewer_and_does_not_count(session, test_school):
     name = f"c-{uuid.uuid4().hex[:8]}"
     user = _educator(session, test_school.id)

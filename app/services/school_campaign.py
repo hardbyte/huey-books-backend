@@ -11,10 +11,11 @@ unsubscribed, been deactivated or lost their email since the manifest was
 built is skipped.
 """
 
+import re
 from dataclasses import dataclass, field
 from html import escape
 from string import Template
-from typing import Iterable, Literal, Optional
+from typing import Iterable, Literal, Optional, Union
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -23,6 +24,7 @@ from structlog import get_logger
 
 from app.config import get_settings
 from app.models.event_outbox import EventOutbox
+from app.models.service_account import ServiceAccount
 from app.models.user import User
 from app.repositories.event_repository import event_repository
 from app.schemas.sendgrid import SendGridEmailData
@@ -34,6 +36,8 @@ from app.services.email_notification import (
 )
 
 logger = get_logger()
+
+CAMPAIGN_NAME = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
 
 SkipReason = Literal[
     "already_queued", "missing_user", "inactive", "no_email", "opted_out"
@@ -61,6 +65,11 @@ class CampaignResult:
 
 
 def correlation_id(campaign: str, user_id: UUID) -> str:
+    if not CAMPAIGN_NAME.fullmatch(campaign):
+        raise ValueError(
+            f"Campaign name {campaign!r} must be 3-64 lowercase letters, digits "
+            "or hyphens."
+        )
     return f"campaign:{campaign}:{user_id}"
 
 
@@ -145,7 +154,7 @@ def queue(
     *,
     campaign: str,
     emails: list[RenderedEmail],
-    account=None,
+    account: Optional[Union[ServiceAccount, User]] = None,
 ) -> int:
     """Queue rendered emails in one transaction and nudge delivery.
 
