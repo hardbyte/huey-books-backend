@@ -6,12 +6,13 @@ See docs/billing-accounts-and-sponsorship.md.
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
 from app.api.common.workspace_errors import WorkspaceRoute
 from app.api.dependencies.async_db_dep import DBSessionDep
 from app.api.dependencies.security import get_current_active_user
+from app.models.billing_account import SchoolSponsorshipStatus
 from app.models.user import User
 from app.schemas.billing_account import (
     BillingAccountCreateIn,
@@ -148,9 +149,23 @@ async def create_billing_account_portal(
     response_model=list[SponsorshipOut],
 )
 async def list_account_sponsorships(
-    account_id: UUID, session: DBSessionDep, actor: Actor
+    account_id: UUID,
+    session: DBSessionDep,
+    actor: Actor,
+    sponsorship_status: Annotated[
+        SchoolSponsorshipStatus | None, Query(alias="status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await school_sponsorships.list_for_account(session, actor, account_id)
+    return await school_sponsorships.list_for_account(
+        session,
+        actor,
+        account_id,
+        status=sponsorship_status,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post(
@@ -251,11 +266,16 @@ async def answer_school_sponsorship(
     session: DBSessionDep,
     actor: Actor,
 ):
-    """Accept or decline an offer, or end an accepted sponsorship that isn't paying."""
+    """Accept or decline an unpaid sponsorship, or say no thanks to a paid one."""
     if decision == "end":
-        return await school_sponsorships.end(
-            session, actor, school_uuid, sponsorship_id
-        )
+        try:
+            ended = await school_sponsorships.end(
+                session, actor, school_uuid, sponsorship_id
+            )
+        except billing_accounts.BillingProviderError as error:
+            raise _provider_unavailable(error) from error
+        await trigger_email_delivery_async()
+        return ended
     answered = await school_sponsorships.respond(
         session, actor, school_uuid, sponsorship_id, accept=decision == "accept"
     )

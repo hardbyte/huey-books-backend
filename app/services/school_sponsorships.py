@@ -1,8 +1,9 @@
 """Sponsorships: a billing account paying for a school it does not own.
 
-See docs/billing-accounts-and-sponsorship.md. Nothing is charged until a school
-administrator accepts. Payment reuses the school's billing attempts, so the
-beneficiary's access, price and webhook handling are those of any school
+See docs/billing-accounts-and-sponsorship.md. A sponsor pays as soon as it
+chooses a school; the school is told when the payment lands and can say no
+thanks, which stops renewal. Payment reuses the school's billing attempts, so
+the beneficiary's access, price and webhook handling are those of any school
 subscription; only the payer differs.
 """
 
@@ -37,7 +38,13 @@ from app.repositories.billing_account_repository import (
 from app.repositories.school_repository import school_repository
 from app.schemas.billing_account import SponsorshipAttemptBrief, SponsorshipOut
 from app.schemas.school_billing import SchoolBillingStartResult
-from app.services.billing_accounts import manages_school_billing, resolve_account
+import stripe
+
+from app.services.billing_accounts import (
+    BillingProviderError,
+    manages_school_billing,
+    resolve_account,
+)
 from app.services.email_notification import EmailType, send_email_reliable
 from app.services.school_access import lock_school_access_async
 from app.services.school_billing import (
@@ -47,7 +54,7 @@ from app.services.school_billing import (
 )
 from app.services.school_billing_status import select_school_price_id
 from app.services.school_emails import (
-    render_sponsorship_offer_html,
+    render_sponsorship_declined_after_payment_html,
     render_sponsorship_response_html,
     render_sponsorship_withdrawn_html,
 )
@@ -61,13 +68,17 @@ from app.services.workspace_errors import (
 logger = get_logger()
 
 OFFER_VALID_FOR = timedelta(days=30)
-MAX_OPEN_SPONSORSHIPS_PER_ACCOUNT = 20
+MAX_UNPAID_SPONSORSHIPS_PER_ACCOUNT = 20
 MAX_PENDING_OFFERS_PER_SCHOOL = 10
 UNPAID_INVOICE_STATUSES = (
     SchoolBillingAttemptStatus.VOIDED,
     SchoolBillingAttemptStatus.UNCOLLECTIBLE,
 )
 SPONSORSHIP_NOT_FOUND = "Sponsorship not found"
+ALREADY_COVERED = (
+    "This school is already paid for. Sponsor a purpose instead and Huey Books "
+    "will place it with a school that needs it."
+)
 
 
 def _now() -> datetime:
@@ -134,6 +145,36 @@ async def _has_open_attempt(
     )
 
 
+async def _school_is_covered_by_others(
+    session: AsyncSession, school: School, sponsorship_id: UUID | None
+) -> bool:
+    """Another sponsor's accepted sponsorship, or a paid subscription the school
+    did not get through this sponsorship, already covers it."""
+    accepted = await school_sponsorship_repository.get_accepted_for_school(
+        session, school.wriveted_identifier
+    )
+    if accepted is not None and accepted.id != sponsorship_id:
+        return True
+    paid = (
+        await session.execute(
+            select(Subscription.id).where(
+                Subscription.school_id == school.wriveted_identifier,
+                Subscription.is_active.is_(True),
+                Subscription.paid_at.is_not(None),
+                Subscription.expiration > datetime.utcnow(),
+                (
+                    Subscription.school_sponsorship_id.is_(None)
+                    if sponsorship_id is None
+                    else Subscription.school_sponsorship_id.is_distinct_from(
+                        sponsorship_id
+                    )
+                ),
+            )
+        )
+    ).first()
+    return paid is not None
+
+
 async def _views(
     session: AsyncSession,
     rows: list[tuple[SchoolSponsorship, School, BillingAccount]],
@@ -144,17 +185,24 @@ async def _views(
     subscriptions = await school_sponsorship_repository.subscriptions_for(
         session, [sponsorship.id for sponsorship, _, _ in rows]
     )
+    all_attempts = (
+        await school_sponsorship_repository.attempts_for_many(
+            session, [sponsorship.id for sponsorship, _, _ in rows]
+        )
+        if for_sponsor
+        else []
+    )
     views = []
     for sponsorship, school, account in rows:
         paying, paid_through = _paying_state(
             [s for s in subscriptions if s.school_sponsorship_id == sponsorship.id],
             now,
         )
-        attempts = (
-            await school_sponsorship_repository.attempts_for(session, sponsorship.id)
-            if for_sponsor
-            else []
-        )
+        attempts = [
+            attempt
+            for attempt in all_attempts
+            if attempt.school_sponsorship_id == sponsorship.id
+        ]
         latest = attempts[0] if attempts else None
         views.append(
             SponsorshipOut(
@@ -311,11 +359,6 @@ async def offer(
         raise WorkspaceInvalid(
             "A library is covered by its organisation's subscription"
         )
-    if not await school_repository.ahas_admin(session, school.id):
-        raise WorkspaceConflict(
-            "This school has no administrator on Huey Books to accept an offer. "
-            "Invite the school instead."
-        )
     await _ensure_same_currency(session, account, school)
 
     now = _now()
@@ -330,14 +373,17 @@ async def offer(
         session, account.id, school.wriveted_identifier
     )
     if existing is None:
+        if await _school_is_covered_by_others(session, school, None):
+            raise WorkspaceConflict(ALREADY_COVERED)
         if (
-            await school_sponsorship_repository.count_open_for_account(
+            await school_sponsorship_repository.count_unpaid_for_account(
                 session, account.id
             )
-            >= MAX_OPEN_SPONSORSHIPS_PER_ACCOUNT
+            >= MAX_UNPAID_SPONSORSHIPS_PER_ACCOUNT
         ):
             raise WorkspaceConflict(
-                "This account has too many open sponsorships; withdraw some first"
+                "This account has too many unpaid sponsorships; pay for or "
+                "withdraw some first"
             )
         if (
             await school_sponsorship_repository.count_offered_for_school(
@@ -357,20 +403,10 @@ async def offer(
             offered_at=now,
             expires_at=now + OFFER_VALID_FOR,
         )
+        # The school hears about it when the payment lands, not before.
         await school_sponsorship_repository.add(session, existing)
-        await _email(
-            session,
-            await _school_recipients(session, school),
-            f"{account.display_name} offered to pay for {school.name} on Huey Books",
-            render_sponsorship_offer_html(
-                school.name,
-                account.display_name,
-                existing.message,
-                _admin_url(f"/school/{school.wriveted_identifier}?tab=billing"),
-            ),
-        )
         logger.info(
-            "School sponsorship offered",
+            "School sponsorship started",
             school_sponsorship_id=str(existing.id),
             billing_account_id=str(account.id),
             wriveted_school_id=str(school.wriveted_identifier),
@@ -380,10 +416,18 @@ async def offer(
 
 
 async def list_for_account(
-    session: AsyncSession, actor: User, account_id: UUID
+    session: AsyncSession,
+    actor: User,
+    account_id: UUID,
+    *,
+    status: SchoolSponsorshipStatus | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> list[SponsorshipOut]:
     account = await resolve_account(session, actor, account_id)
-    rows = await school_sponsorship_repository.list_for_account(session, account.id)
+    rows = await school_sponsorship_repository.list_for_account(
+        session, account.id, status=status, limit=limit, offset=offset
+    )
     return await _views(
         session,
         [(sponsorship, school, account) for sponsorship, school in rows],
@@ -478,6 +522,10 @@ async def respond(
         )
         await session.commit()
         raise WorkspaceConflict("This offer is no longer open")
+    if await _has_open_attempt(session, sponsorship):
+        raise WorkspaceConflict(
+            "Your sponsor's payment is in progress; try again once it completes"
+        )
     if accept and (
         await school_sponsorship_repository.get_accepted_for_school(
             session, school.wriveted_identifier
@@ -523,10 +571,30 @@ async def respond(
     ]
 
 
+async def _stop_renewals(subscriptions: list[Subscription]) -> None:
+    for subscription in subscriptions:
+        if not subscription.is_active:
+            continue
+        try:
+            stripe.Subscription.modify(subscription.id, cancel_at_period_end=True)
+        except stripe.StripeError as error:
+            logger.error(
+                "Could not stop a sponsored subscription renewing",
+                subscription_id=subscription.id,
+                error=str(error),
+            )
+            raise BillingProviderError(str(error)) from error
+
+
 async def end(
     session: AsyncSession, actor: User, school_uuid: UUID, sponsorship_id: UUID
 ) -> SponsorshipOut:
-    """A school ends an accepted sponsorship that is not currently paying."""
+    """A school says no thanks to an accepted sponsorship.
+
+    A paid period is not taken back: renewal stops, the school keeps access to
+    the end of what was paid, and the sponsor and staff are told so the money
+    can be moved to another school or refunded.
+    """
     school = await _school_for_billing(session, actor, school_uuid)
     sponsorship = await school_sponsorship_repository.get(session, sponsorship_id)
     if sponsorship is None or sponsorship.school_id != school.wriveted_identifier:
@@ -534,31 +602,54 @@ async def end(
     sponsorship = await _lock(session, sponsorship)
     if sponsorship.status != SchoolSponsorshipStatus.ACCEPTED:
         raise WorkspaceConflict("Only an accepted sponsorship can be ended")
-    await _require_not_paying(
-        session, sponsorship, action="ask Huey Books staff to stop it"
+    if await _has_open_attempt(session, sponsorship):
+        raise WorkspaceConflict("A payment for this sponsorship is in progress")
+    subscriptions = await school_sponsorship_repository.subscriptions_for(
+        session, [sponsorship.id]
     )
+    was_paying = any(subscription.is_active for subscription in subscriptions)
+    await _stop_renewals(subscriptions)
     sponsorship.status = SchoolSponsorshipStatus.ENDED
     sponsorship.responded_by = actor.id
     sponsorship.ended_at = _now()
-    await session.commit()
     account = await billing_account_repository.get(
         session, sponsorship.billing_account_id
+    )
+    if was_paying:
+        _, paid_through = _paying_state(subscriptions, _now())
+        html = render_sponsorship_declined_after_payment_html(
+            school.name,
+            account.display_name,
+            paid_through.date().isoformat() if paid_through else None,
+        )
+        subject = f"{school.name} said no thanks to its Huey Books sponsorship"
+        await _email(
+            session, await _sponsor_recipients(session, account), subject, html
+        )
+        await _email(session, list(get_settings().STAFF_ALERT_EMAILS), subject, html)
+    await session.commit()
+    logger.info(
+        "School ended a sponsorship",
+        school_sponsorship_id=str(sponsorship.id),
+        was_paying=was_paying,
     )
     return (await _views(session, [(sponsorship, school, account)], for_sponsor=False))[
         0
     ]
 
 
-async def _accepted_for_payment(
+async def _payable(
     session: AsyncSession, actor: User, account_id: UUID, sponsorship_id: UUID
 ) -> tuple[SchoolSponsorship, School]:
     account = await resolve_account(session, actor, account_id)
     sponsorship = await _sponsorship_of_account(session, account, sponsorship_id)
-    if sponsorship.status != SchoolSponsorshipStatus.ACCEPTED:
-        raise WorkspaceConflict("The school has not accepted this sponsorship")
+    if _effective_status(sponsorship, _now()) not in OPEN_SPONSORSHIP_STATUSES:
+        raise WorkspaceConflict("This sponsorship is no longer open")
     school = await _school_by_uuid(session, sponsorship.school_id)
     if school is None:
         raise WorkspaceNotFound("School not found")
+    if await _school_is_covered_by_others(session, school, sponsorship.id):
+        raise WorkspaceConflict(ALREADY_COVERED)
     await _ensure_same_currency(session, account, school)
     return sponsorship, school
 
@@ -571,9 +662,7 @@ async def start_checkout(
     *,
     client_idempotency_key: str | None,
 ) -> SchoolBillingStartResult:
-    sponsorship, school = await _accepted_for_payment(
-        session, actor, account_id, sponsorship_id
-    )
+    sponsorship, school = await _payable(session, actor, account_id, sponsorship_id)
     try:
         return await create_school_checkout_session(
             school,
@@ -596,9 +685,7 @@ async def start_invoice(
     po_number: str | None,
     client_idempotency_key: str | None,
 ) -> SchoolBillingStartResult:
-    sponsorship, school = await _accepted_for_payment(
-        session, actor, account_id, sponsorship_id
-    )
+    sponsorship, school = await _payable(session, actor, account_id, sponsorship_id)
     # An unpaid invoice gives the school access while it is open, so a sponsor
     # gets that benefit once per sponsorship.
     if any(

@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -18,7 +18,12 @@ from app import crud
 from app.config import get_settings
 from app.db.session import get_session_maker
 from app.models import School, User
-from app.models.billing_account import BillingAccount, BillingAccountOwnerKind
+from app.models.billing_account import (
+    BillingAccount,
+    BillingAccountOwnerKind,
+    SchoolSponsorship,
+    SchoolSponsorshipStatus,
+)
 from app.models.event import EventSlackChannel
 from app.models.product import Product
 from app.models.school import SchoolState
@@ -709,6 +714,7 @@ def _notify_school_of_sponsor_payment(
     sponsor = session.get(BillingAccount, attempt.billing_account_id)
     if sponsor is None:
         return
+    _accept_funded_sponsorship(session, school, attempt.school_sponsorship_id)
     onboarding = (school.info or {}).get("onboarding") or {}
     recipients = school_repository.admin_emails(session, school.id)
     if onboarding.get("contact_email"):
@@ -732,6 +738,48 @@ def _notify_school_of_sponsor_payment(
         },
         email_type=EmailType.TRANSACTIONAL,
     )
+
+
+def _accept_funded_sponsorship(session, school: School, sponsorship_id) -> None:
+    """A sponsor pays without waiting for the school, so payment accepts it.
+
+    The school can still say no thanks afterwards, which stops renewal.
+    """
+    sponsorship = session.execute(
+        select(SchoolSponsorship)
+        .where(SchoolSponsorship.id == sponsorship_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if sponsorship is None or sponsorship.status != SchoolSponsorshipStatus.OFFERED:
+        if (
+            sponsorship is not None
+            and sponsorship.status != SchoolSponsorshipStatus.ACCEPTED
+        ):
+            logger.warning(
+                "Sponsor payment landed on a closed sponsorship",
+                school_sponsorship_id=str(sponsorship.id),
+                status=str(sponsorship.status),
+            )
+        return
+    other = session.execute(
+        select(SchoolSponsorship.id).where(
+            SchoolSponsorship.school_id == school.wriveted_identifier,
+            SchoolSponsorship.status == SchoolSponsorshipStatus.ACCEPTED,
+            SchoolSponsorship.id != sponsorship.id,
+        )
+    ).first()
+    if other is not None:
+        # Two sponsors paid for one school at once. The school keeps both paid
+        # periods; staff move or refund one.
+        logger.error(
+            "Two sponsors paid for the same school",
+            school_sponsorship_id=str(sponsorship.id),
+            other_sponsorship_id=str(other[0]),
+            wriveted_school_id=str(school.wriveted_identifier),
+        )
+        return
+    sponsorship.status = SchoolSponsorshipStatus.ACCEPTED
+    sponsorship.responded_at = datetime.now(timezone.utc)
 
 
 def _record_school_billing_event(

@@ -302,35 +302,28 @@ def render_sponsored_school_paid_html(
         "<p>Hi there,</p>"
         f"<p>{escape(sponsor_name)} has paid for {escape(school_name)}'s Huey "
         f"Books subscription, so your school has access{until}. It renews "
-        "automatically while they keep sponsoring you.</p>"
+        "automatically while they keep sponsoring you. If your school would "
+        "rather not be sponsored, a school administrator can say no thanks from "
+        "the school's billing page.</p>"
         "<p>Happy reading,<br>The Huey Books team</p>"
     )
 
 
-def render_sponsorship_offer_html(
-    school_name: str,
-    sponsor_name: str,
-    message: Optional[str],
-    review_url: str,
+def render_sponsorship_declined_after_payment_html(
+    school_name: str, sponsor_name: str, paid_until: Optional[str]
 ) -> str:
-    """Sent to a school's administrators when someone offers to pay for it."""
-    note = (
-        f'<blockquote style="border-left:3px solid #eee;margin:0;padding-left:12px;">'
-        f"{escape(message)}</blockquote>"
-        if message
-        else ""
+    """Sent to a sponsor, and to staff, when a school declines after payment."""
+    until = (
+        f" The school keeps access until {escape(paid_until)}." if paid_until else ""
     )
     return _shell(
-        f"<h2>{escape(sponsor_name)} offered to pay for {escape(school_name)}</h2>"
+        f"<h2>{escape(school_name)} said no thanks</h2>"
         "<p>Hi there,</p>"
-        f"<p>{escape(sponsor_name)} would like to pay for {escape(school_name)}'s "
-        "Huey Books subscription. Nothing is charged to your school, and nothing "
-        "happens until a school administrator accepts.</p>"
-        f"{note}"
-        f"{_button(review_url, 'Review the offer')}"
-        "<p>If you don't recognise this sponsor, you can decline the offer or "
-        "ignore this email; it expires in 30 days.</p>"
-        "<p>Happy reading,<br>The Huey Books team</p>"
+        f"<p>{escape(school_name)} has declined {escape(sponsor_name)}'s "
+        f"sponsorship, so it will not renew.{until} Reply to this email and the "
+        "Huey Books team will move the rest of your payment to another school or "
+        "refund it.</p>"
+        "<p>Thank you,<br>The Huey Books team</p>"
     )
 
 

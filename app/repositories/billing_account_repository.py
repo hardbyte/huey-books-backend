@@ -213,19 +213,33 @@ class SchoolSponsorshipRepository:
         await session.flush()
 
     async def list_for_account(
-        self, session: AsyncSession, account_id: UUID
+        self,
+        session: AsyncSession,
+        account_id: UUID,
+        *,
+        status: SchoolSponsorshipStatus | None = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[tuple[SchoolSponsorship, School]]:
+        query = (
+            select(SchoolSponsorship, School)
+            .join(
+                School,
+                School.wriveted_identifier == SchoolSponsorship.school_id,
+            )
+            .where(SchoolSponsorship.billing_account_id == account_id)
+        )
+        if status is not None:
+            query = query.where(SchoolSponsorship.status == status)
         return [
             (sponsorship, school)
             for sponsorship, school in (
                 await session.execute(
-                    select(SchoolSponsorship, School)
-                    .join(
-                        School,
-                        School.wriveted_identifier == SchoolSponsorship.school_id,
+                    query.order_by(
+                        SchoolSponsorship.offered_at.desc(), SchoolSponsorship.id
                     )
-                    .where(SchoolSponsorship.billing_account_id == account_id)
-                    .order_by(SchoolSponsorship.offered_at.desc())
+                    .limit(limit)
+                    .offset(offset)
                 )
             ).all()
         ]
@@ -298,14 +312,15 @@ class SchoolSponsorshipRepository:
             statement = statement.where(SchoolSponsorship.school_id == school_uuid)
         await session.execute(statement)
 
-    async def count_open_for_account(
+    async def count_unpaid_for_account(
         self, session: AsyncSession, account_id: UUID
     ) -> int:
+        """Sponsorships started but not yet paid for; payment accepts them."""
         return (
             await session.execute(
                 select(func.count()).where(
                     SchoolSponsorship.billing_account_id == account_id,
-                    SchoolSponsorship.status.in_(OPEN_SPONSORSHIP_STATUSES),
+                    SchoolSponsorship.status == SchoolSponsorshipStatus.OFFERED,
                 )
             )
         ).scalar_one()
@@ -333,6 +348,23 @@ class SchoolSponsorshipRepository:
                     select(Subscription).where(
                         Subscription.school_sponsorship_id.in_(sponsorship_ids)
                     )
+                )
+            ).scalars()
+        )
+
+    async def attempts_for_many(
+        self, session: AsyncSession, sponsorship_ids: list[UUID]
+    ) -> list[SchoolBillingAttempt]:
+        if not sponsorship_ids:
+            return []
+        return list(
+            (
+                await session.execute(
+                    select(SchoolBillingAttempt)
+                    .where(
+                        SchoolBillingAttempt.school_sponsorship_id.in_(sponsorship_ids)
+                    )
+                    .order_by(SchoolBillingAttempt.created_at.desc())
                 )
             ).scalars()
         )

@@ -230,17 +230,21 @@ def _complete_checkout(retrieve, *, school, attempt, customer, subscription_id):
 
 
 @pytest.mark.asyncio
+@patch("app.services.school_sponsorships.stripe.Subscription.modify")
 @patch("app.services.stripe_events.StripeSubscription.retrieve")
 @patch("app.services.school_billing.stripe")
-async def test_parent_pays_for_school_after_it_accepts(
-    mock_stripe, retrieve, async_client, session, world
+async def test_parent_pays_for_school_straight_away(
+    mock_stripe, retrieve, modify, async_client, session, world
 ):
     w = world
     account = await _person_account(async_client, w, w.parent)
     assert account["owner_kind"] == "person"
-    sponsorship = await _accepted_sponsorship(async_client, w, account, w.parent)
-    assert _emails_with_subject(session, "offered to pay for")
-    assert _emails_with_subject(session, "accepted your Huey Books sponsorship")
+    started_sponsorship = await _offer(async_client, w, account, w.school, w.parent)
+    assert started_sponsorship.status_code == 201, started_sponsorship.text
+    sponsorship = started_sponsorship.json()
+    assert sponsorship["status"] == "offered"
+    # The school hears about it once the payment lands, not before.
+    assert not _emails_with_subject(session, f"is paying for {w.school.name}")
 
     mock_stripe.Customer.create.return_value = Mock(id="cus_parent")
     mock_stripe.checkout.Session.create.return_value = Mock(
@@ -309,6 +313,13 @@ async def test_parent_pays_for_school_after_it_accepts(
     assert subscription.paid_at is not None
     assert session.get(School, w.school.id).state == SchoolState.ACTIVE
     assert _emails_with_subject(session, "is paying for")
+    assert session.get(SchoolSponsorship, sponsorship["id"]).status == "accepted"
+
+    # A second sponsor cannot pay for a school that is already paid for.
+    other = await _person_account(async_client, w, w.stranger, "A neighbour")
+    second = await _offer(async_client, w, other, w.school, w.stranger)
+    assert second.status_code == 409, second.text
+    assert "Sponsor a purpose" in second.text
 
     status = await async_client.get(
         f"/v1/school/{w.school.wriveted_identifier}/billing-status",
@@ -351,20 +362,23 @@ async def test_parent_pays_for_school_after_it_accepts(
         headers=w.headers(w.parent),
     )
     assert listed.json()[0]["paying"] == "lapsed"
-    for path, user in (
-        (
-            f"/v1/billing-accounts/{account['id']}/sponsorships/"
-            f"{sponsorship['id']}/withdraw",
-            w.parent,
-        ),
-        (
-            f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
-            f"{sponsorship['id']}/end",
-            w.school_admin,
-        ),
-    ):
-        refused = await async_client.post(path, headers=w.headers(user))
-        assert refused.status_code == 409, (path, refused.text)
+    refused = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/"
+        f"{sponsorship['id']}/withdraw",
+        headers=w.headers(w.parent),
+    )
+    assert refused.status_code == 409, refused.text
+
+    # The school can still say no thanks: renewal stops and the sponsor is told.
+    declined = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
+        f"{sponsorship['id']}/end",
+        headers=w.headers(w.school_admin),
+    )
+    assert declined.status_code == 200, declined.text
+    assert declined.json()["status"] == "ended"
+    modify.assert_called_once_with("sub_sponsored", cancel_at_period_end=True)
+    assert _emails_with_subject(session, "said no thanks")
 
     # A later event with no attempt keeps the recorded payer.
     retrieve.return_value = {**retrieve.return_value, "metadata": {}}
@@ -506,20 +520,6 @@ async def test_offer_rules_and_authority(async_client, session, world):
     stolen = await _offer(async_client, w, account, w.school, w.stranger)
     assert stolen.status_code == 404
 
-    # A school nobody can accept for is refused.
-    session.execute(
-        text("UPDATE educators SET school_id = NULL WHERE id = :id"),
-        {"id": w.school_admin.id},
-    )
-    session.commit()
-    nobody = await _offer(async_client, w, account, w.school, w.parent)
-    assert nobody.status_code == 409, nobody.text
-    session.execute(
-        text("UPDATE educators SET school_id = :school WHERE id = :id"),
-        {"school": w.school.id, "id": w.school_admin.id},
-    )
-    session.commit()
-
     first = await _offer(async_client, w, account, w.school, w.parent)
     again = await _offer(async_client, w, account, w.school, w.parent)
     assert first.status_code == again.status_code == 201
@@ -538,13 +538,6 @@ async def test_offer_rules_and_authority(async_client, session, world):
     )
     assert listed.json()[0]["sponsor_name"] == "Parents of the school"
     assert listed.json()[0]["latest_attempt"] is None
-
-    # Unaccepted offers cannot be paid.
-    unpaid = await async_client.post(
-        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship_id}/checkout",
-        headers=w.headers(w.parent),
-    )
-    assert unpaid.status_code == 409
 
     declined = await async_client.post(
         f"/v1/school/{w.school.wriveted_identifier}/sponsorships/{sponsorship_id}/decline",

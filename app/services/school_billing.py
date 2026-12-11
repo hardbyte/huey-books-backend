@@ -23,7 +23,7 @@ from app.models.school import School
 from app.models.billing_account import (
     BillingAccount,
     SchoolSponsorship,
-    SchoolSponsorshipStatus,
+    OPEN_SPONSORSHIP_STATUSES,
 )
 from app.models.school_billing import (
     SchoolBillingAttempt,
@@ -241,13 +241,11 @@ async def _reserve_attempt(
         )
         if (
             sponsorship is None
-            or sponsorship.status != SchoolSponsorshipStatus.ACCEPTED
+            or sponsorship.status not in OPEN_SPONSORSHIP_STATUSES
             or sponsorship.school_id != school.wriveted_identifier
         ):
             await session.commit()
-            raise SchoolBillingConflictError(
-                "The school has not accepted this sponsorship"
-            )
+            raise SchoolBillingConflictError("This sponsorship is no longer open")
 
     now = datetime.utcnow()
     open_attempt = await school_billing_repository.get_open_attempt(
