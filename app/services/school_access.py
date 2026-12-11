@@ -499,6 +499,46 @@ async def grant_invite_access(
     return "activated", expiration
 
 
+def _invoice_pending_info(
+    billing_attempt_id: UUID | None, stripe_invoice_id: str | None
+) -> dict:
+    info: dict = {"source": INVOICE_PENDING_GRANT_SOURCE}
+    if billing_attempt_id is not None:
+        info["billing_attempt_id"] = str(billing_attempt_id)
+    if stripe_invoice_id is not None:
+        info["stripe_invoice_id"] = stripe_invoice_id
+    return info
+
+
+def _apply_invoice_pending_grant(
+    existing: Subscription | None,
+    school: School,
+    expiration: datetime,
+    info: dict,
+) -> tuple[Subscription | None, datetime]:
+    """Refresh ``existing`` or return a new grant row; never shortens a live expiry."""
+    if existing is None:
+        return (
+            Subscription(
+                id=invoice_pending_grant_id(school.wriveted_identifier),
+                school_id=school.wriveted_identifier,
+                type=SubscriptionType.SCHOOL,
+                stripe_customer_id="",
+                is_active=True,
+                expiration=expiration,
+                product_id=INVOICE_PENDING_PRODUCT_ID,
+                info=info,
+            ),
+            expiration,
+        )
+    if existing.is_active and existing.expiration is not None:
+        expiration = max(existing.expiration, expiration)
+    existing.is_active = True
+    existing.expiration = expiration
+    existing.info = info
+    return None, expiration
+
+
 async def grant_invoice_pending_access(
     session: AsyncSession,
     school: School,
@@ -512,7 +552,7 @@ async def grant_invoice_pending_access(
     grant and flips the school ACTIVE, in the caller's transaction. The grant
     joins ``COMP_GRANT_SOURCES``, so paying the invoice retires it and an unpaid
     invoice lapses it via the sweep. Idempotent on the deterministic id; never
-    shortens an existing expiry.
+    shortens a live grant's expiry.
     """
     grant_id = invoice_pending_grant_id(school.wriveted_identifier)
 
@@ -529,34 +569,51 @@ async def grant_invoice_pending_access(
             select(Subscription).where(Subscription.id == grant_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if existing is None:
-        session.add(
-            Subscription(
-                id=grant_id,
-                school_id=school.wriveted_identifier,
-                type=SubscriptionType.SCHOOL,
-                stripe_customer_id="",
-                is_active=True,
-                expiration=expiration,
-                product_id=INVOICE_PENDING_PRODUCT_ID,
-                info={
-                    "source": INVOICE_PENDING_GRANT_SOURCE,
-                    "billing_attempt_id": str(billing_attempt_id),
-                },
-            )
-        )
-    else:
-        expiration = max(existing.expiration or expiration, expiration)
-        existing.is_active = True
-        existing.expiration = expiration
-        existing.info = {
-            "source": INVOICE_PENDING_GRANT_SOURCE,
-            "billing_attempt_id": str(billing_attempt_id),
-        }
+    created, expiration = _apply_invoice_pending_grant(
+        existing,
+        school,
+        expiration,
+        _invoice_pending_info(billing_attempt_id, None),
+    )
+    if created is not None:
+        session.add(created)
 
     if school.state != SchoolState.ACTIVE:
         school.state = SchoolState.ACTIVE
         session.add(school)
 
     await session.flush()
+    return expiration
+
+
+def grant_invoice_pending_access_sync(
+    session: Session,
+    school: School,
+    expiration: datetime,
+    *,
+    stripe_invoice_id: str,
+    billing_attempt_id: UUID | None = None,
+) -> datetime:
+    """Webhook counterpart of ``grant_invoice_pending_access`` for a renewal.
+
+    The caller holds the school access lock and recomputes access afterwards.
+    Records the invoice the grant waits on, so voiding that invoice retires it.
+    """
+    ensure_comp_product_sync(
+        session, INVOICE_PENDING_PRODUCT_ID, INVOICE_PENDING_PRODUCT_NAME
+    )
+    existing = session.execute(
+        select(Subscription)
+        .where(Subscription.id == invoice_pending_grant_id(school.wriveted_identifier))
+        .with_for_update()
+    ).scalar_one_or_none()
+    created, expiration = _apply_invoice_pending_grant(
+        existing,
+        school,
+        expiration,
+        _invoice_pending_info(billing_attempt_id, stripe_invoice_id),
+    )
+    if created is not None:
+        session.add(created)
+    session.flush()
     return expiration

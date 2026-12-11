@@ -51,17 +51,6 @@ class BillingAccountRepository:
             )
         ).scalar_one_or_none()
 
-    async def get_for_customer(
-        self, session: AsyncSession, stripe_customer_id: str
-    ) -> BillingAccount | None:
-        return (
-            await session.execute(
-                select(BillingAccount).where(
-                    BillingAccount.stripe_customer_id == stripe_customer_id
-                )
-            )
-        ).scalar_one_or_none()
-
     async def get_for_owner(
         self,
         session: AsyncSession,

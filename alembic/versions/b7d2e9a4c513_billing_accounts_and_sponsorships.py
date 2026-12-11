@@ -1,7 +1,7 @@
 """Add billing accounts and school sponsorships.
 
 Revision ID: b7d2e9a4c513
-Revises: 766acb52f237
+Revises: a7c3e9f1b2d4
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "b7d2e9a4c513"
-down_revision = "766acb52f237"
+down_revision = "a7c3e9f1b2d4"
 branch_labels = None
 depends_on = None
 

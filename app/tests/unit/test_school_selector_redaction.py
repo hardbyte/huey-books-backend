@@ -60,6 +60,11 @@ async def test_selector_redacts_response_without_mutating_source(
         schools.school_repository, "get_all_with_optional_filters", get_schools
     )
     monkeypatch.setattr(
+        schools.school_sponsorship_repository,
+        "accepted_sponsor_names",
+        AsyncMock(return_value={school.wriveted_identifier: "A sponsor"}),
+    )
+    monkeypatch.setattr(
         schools,
         "has_permission",
         lambda principals, permission, acl: {
@@ -78,6 +83,7 @@ async def test_selector_redacts_response_without_mutating_source(
         has_active_subscription=subscribed,
         connected_collection=True,
         official_identifier=None,
+        sponsored=True,
         pagination=PaginatedQueryParams(skip=0, limit=10),
         principals=[],
     )
@@ -112,3 +118,5 @@ async def test_selector_redacts_response_without_mutating_source(
     assert filters["has_active_subscription"] is (subscribed if details else None)
     assert filters["is_active"] is (True if details else None)
     assert filters["is_collection_connected"] is (True if details else None)
+    assert filters["sponsored"] is (True if details else None)
+    assert result[0].sponsor_name == ("A sponsor" if details else None)
