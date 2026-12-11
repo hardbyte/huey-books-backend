@@ -339,6 +339,21 @@ async def recompute_school_access(session: AsyncSession, school: School) -> bool
     return changed
 
 
+def current_entitlement_sync(
+    session: Session, school: School
+) -> SchoolBillingEntitlement:
+    """What, if anything, currently entitles ``school`` to access."""
+    subscriptions = list(
+        session.execute(
+            select(Subscription).where(
+                Subscription.school_id == school.wriveted_identifier
+            )
+        ).scalars()
+    )
+    entitlement, _ = _resolve_entitlement(subscriptions, datetime.utcnow())
+    return entitlement
+
+
 def recompute_school_access_sync(session: Session, school: School) -> bool:
     subscriptions = list(
         session.execute(
