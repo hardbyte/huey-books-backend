@@ -265,6 +265,26 @@ class SchoolRepositoryImpl(SchoolRepository):
         )
         return result.scalars().first()
 
+    @staticmethod
+    def _admin_emails_stmt(school_id: int):
+        return (
+            select(User.email)
+            .join(SchoolAdmin, SchoolAdmin.id == User.id)
+            .where(
+                SchoolAdmin.school_id == school_id,
+                User.is_active.is_(True),
+                User.email.is_not(None),
+            )
+            .order_by(User.email)
+        )
+
+    def admin_emails(self, db: Session, school_id: int) -> list[str]:
+        """Emails of the school's active administrators."""
+        return list(db.execute(self._admin_emails_stmt(school_id)).scalars())
+
+    async def aadmin_emails(self, db: AsyncSession, school_id: int) -> list[str]:
+        return list((await db.execute(self._admin_emails_stmt(school_id))).scalars())
+
     async def ahas_admin(self, db: AsyncSession, school_id: int) -> bool:
         return bool(
             (

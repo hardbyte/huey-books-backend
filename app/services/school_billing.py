@@ -1,13 +1,14 @@
-"""Stripe Checkout for school subscriptions.
+"""Stripe Checkout and invoices for school subscriptions.
 
-Creates a Checkout Session (subscription mode) for the flat annual school
-price. The session is scoped to the school via ``client_reference_id`` (the
-webhook resolves schools from it), so the returned URL can be paid by the
-school admin or forwarded to a sponsor (parent, library) — the subscription
-attaches to the school regardless of who pays.
+Creates a Checkout Session (subscription mode) or a net-terms invoice
+subscription for the school's price. Every attempt names its payer: the school's
+own billing account, or the sponsor of an accepted sponsorship. The session is
+scoped to the beneficiary school via ``client_reference_id``, so a school's own
+checkout URL can still be forwarded to a one-off payer without an account.
 """
 
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -19,14 +20,23 @@ from structlog import get_logger
 
 from app.config import get_settings
 from app.models.school import School
+from app.models.billing_account import (
+    BillingAccount,
+    SchoolSponsorship,
+    SchoolSponsorshipStatus,
+)
 from app.models.school_billing import (
-    SchoolBillingAccount,
     SchoolBillingAttempt,
     SchoolBillingAttemptStatus,
     SchoolBillingMethod,
 )
+from app.repositories.billing_account_repository import billing_account_repository
 from app.repositories.school_billing_repository import school_billing_repository
 from app.schemas.school_billing import SchoolBillingStartResult
+from app.services.billing_accounts import (
+    ensure_school_account,
+    ensure_stripe_customer,
+)
 from app.services.school_access import (
     SchoolNotFoundError,
     grant_invoice_pending_access,
@@ -50,6 +60,43 @@ class SchoolBillingError(Exception):
 
 class SchoolBillingConflictError(SchoolBillingError):
     """The school already has a blocking billing obligation."""
+
+
+class OtherPayerAttemptError(SchoolBillingConflictError):
+    """Another payer's payment for this school is in progress.
+
+    Deliberately carries nothing about that attempt: its checkout or invoice
+    URL is on the other payer's Stripe customer.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Another payer's payment for this school is in progress")
+
+
+@dataclass(frozen=True)
+class Payer:
+    account: BillingAccount
+    sponsorship: SchoolSponsorship | None = None
+
+    @property
+    def is_sponsor(self) -> bool:
+        return self.sponsorship is not None
+
+
+async def _resolve_payer(
+    session: AsyncSession, school: School, sponsorship: SchoolSponsorship | None
+) -> Payer:
+    if sponsorship is None:
+        return Payer(await ensure_school_account(session, school))
+    account = await session.get(BillingAccount, sponsorship.billing_account_id)
+    if account is None:
+        raise SchoolBillingError("Sponsor billing account not found")
+    return Payer(account, sponsorship)
+
+
+def _attempt_payer_id(attempt: SchoolBillingAttempt, school_account_id) -> object:
+    """Attempts made before billing accounts were the school paying itself."""
+    return attempt.billing_account_id or school_account_id
 
 
 def _is_definite_stripe_failure(error: BaseException) -> bool:
@@ -94,11 +141,21 @@ async def _fail_attempt_on_definite_stripe_error(
 def _validate_attempt_replay(
     attempt: SchoolBillingAttempt,
     *,
+    payer: Payer,
+    school_account_id,
     method: SchoolBillingMethod,
     billing_email: str | None,
     billing_name: str | None,
     po_number: str | None,
 ) -> None:
+    sponsorship_id = payer.sponsorship.id if payer.sponsorship is not None else None
+    if (
+        _attempt_payer_id(attempt, school_account_id) != payer.account.id
+        or attempt.school_sponsorship_id != sponsorship_id
+    ):
+        raise SchoolBillingConflictError(
+            "Idempotency key was already used by another payer"
+        )
     if attempt.method != method:
         raise SchoolBillingConflictError(
             "Idempotency key was already used for another billing method"
@@ -125,6 +182,7 @@ async def _reserve_attempt(
     session: AsyncSession,
     school: School,
     *,
+    payer: Payer,
     method: SchoolBillingMethod,
     client_idempotency_key: str | None,
     billing_email: str | None = None,
@@ -132,12 +190,19 @@ async def _reserve_attempt(
     po_number: str | None = None,
 ) -> SchoolBillingAttempt:
     client_key = client_idempotency_key or str(uuid4())
+    school_account_id = (
+        payer.account.id
+        if not payer.is_sponsor
+        else (await ensure_school_account(session, school)).id
+    )
+    replay_context = {"payer": payer, "school_account_id": school_account_id}
     existing = await school_billing_repository.get_attempt_by_client_key(
         session, school.wriveted_identifier, client_key
     )
     if existing is not None:
         _validate_attempt_replay(
             existing,
+            **replay_context,
             method=method,
             billing_email=billing_email,
             billing_name=billing_name,
@@ -159,12 +224,30 @@ async def _reserve_attempt(
         await session.commit()
         _validate_attempt_replay(
             existing,
+            **replay_context,
             method=method,
             billing_email=billing_email,
             billing_name=billing_name,
             po_number=po_number,
         )
         return existing
+
+    if payer.sponsorship is not None:
+        sponsorship = await session.get(
+            SchoolSponsorship,
+            payer.sponsorship.id,
+            with_for_update=True,
+            populate_existing=True,
+        )
+        if (
+            sponsorship is None
+            or sponsorship.status != SchoolSponsorshipStatus.ACCEPTED
+            or sponsorship.school_id != school.wriveted_identifier
+        ):
+            await session.commit()
+            raise SchoolBillingConflictError(
+                "The school has not accepted this sponsorship"
+            )
 
     now = datetime.utcnow()
     open_attempt = await school_billing_repository.get_open_attempt(
@@ -186,6 +269,8 @@ async def _reserve_attempt(
             open_attempt = None
     if open_attempt is not None:
         await session.commit()
+        if _attempt_payer_id(open_attempt, school_account_id) != payer.account.id:
+            raise OtherPayerAttemptError()
         if open_attempt.method != method:
             raise SchoolBillingConflictError(
                 "School already has another billing attempt in progress"
@@ -202,6 +287,10 @@ async def _reserve_attempt(
         raise SchoolBillingError(str(error)) from error
     attempt = SchoolBillingAttempt(
         school_id=school.wriveted_identifier,
+        billing_account_id=payer.account.id,
+        school_sponsorship_id=(
+            payer.sponsorship.id if payer.sponsorship is not None else None
+        ),
         method=method,
         status=SchoolBillingAttemptStatus.CREATING,
         client_idempotency_key=client_key,
@@ -231,54 +320,10 @@ async def _reserve_attempt(
         )
         if winner is None:
             raise
+        if _attempt_payer_id(winner, school_account_id) != payer.account.id:
+            raise OtherPayerAttemptError()
         return winner
     return attempt
-
-
-async def _ensure_school_billing_customer(
-    session: AsyncSession, school: School, attempt: SchoolBillingAttempt
-) -> str:
-    school_id = school.wriveted_identifier
-    account = await school_billing_repository.get_account(session, school_id)
-    if account is not None:
-        return account.stripe_customer_id
-
-    onboarding = (school.info or {}).get("onboarding") or {}
-    # Re-read immediately before creating a Stripe Customer: under READ COMMITTED
-    # this sees an account a concurrent request committed since the check above,
-    # avoiding the common orphaned-Customer case. A rare orphan can still occur
-    # if the concurrent commit lands between this read and add_account below (the
-    # IntegrityError fallback recovers the winner's id but leaves that Customer
-    # orphaned); that residual is acceptable.
-    account = await school_billing_repository.get_account(session, school_id)
-    if account is not None:
-        return account.stripe_customer_id
-
-    customer = await asyncio.to_thread(
-        stripe.Customer.create,
-        email=attempt.billing_email or onboarding.get("contact_email"),
-        name=attempt.billing_name or school.name,
-        metadata={
-            "wriveted_school_id": str(school_id),
-        },
-        idempotency_key=f"{attempt.id}:customer-create",
-    )
-    account = SchoolBillingAccount(
-        school_id=school_id,
-        stripe_customer_id=customer.id,
-    )
-    attempt.stripe_customer_id = customer.id
-    try:
-        await school_billing_repository.add_account(session, account)
-        await session.commit()
-        return customer.id
-    except IntegrityError:
-        await session.rollback()
-        await session.refresh(attempt)
-        account = await school_billing_repository.get_account(session, school_id)
-        if account is None:
-            raise
-        return account.stripe_customer_id
 
 
 def _start_result(attempt: SchoolBillingAttempt) -> SchoolBillingStartResult:
@@ -291,20 +336,58 @@ def _start_result(attempt: SchoolBillingAttempt) -> SchoolBillingStartResult:
     )
 
 
+async def _payer_customer(
+    session: AsyncSession, payer: Payer, attempt: SchoolBillingAttempt
+) -> str:
+    try:
+        return await ensure_stripe_customer(session, payer.account)
+    except Exception as error:
+        await _fail_attempt_on_definite_stripe_error(
+            session, attempt, error, failure_reason="stripe_customer_create_failed"
+        )
+        raise
+
+
+def _payer_metadata(attempt: SchoolBillingAttempt, payer: Payer) -> dict[str, str]:
+    metadata = {
+        "wriveted_school_id": str(attempt.school_id),
+        "school_billing_attempt_id": str(attempt.id),
+    }
+    if payer.sponsorship is not None:
+        metadata["billing_account_id"] = str(payer.account.id)
+        metadata["school_sponsorship_id"] = str(payer.sponsorship.id)
+    return metadata
+
+
+def _sponsor_return_url(payer: Payer, outcome: str) -> str:
+    admin_url = settings.SCHOOL_ADMIN_URL.rstrip("/")
+    return (
+        f"{admin_url}/billing-accounts/{payer.account.id}"
+        f"?sponsorship={payer.sponsorship.id}&checkout={outcome}"
+    )
+
+
 async def create_school_checkout_session(
     school: School,
     *,
     session: AsyncSession,
     client_idempotency_key: str | None = None,
+    sponsorship: SchoolSponsorship | None = None,
 ) -> SchoolBillingStartResult:
-    """Durably start or replay a card Checkout attempt."""
+    """Durably start or replay a card Checkout attempt.
+
+    Without ``sponsorship`` the school pays for itself; with one, the sponsor
+    pays for the school on the sponsor's own Stripe customer.
+    """
     if not settings.STRIPE_SECRET_KEY:
         raise SchoolBillingError("STRIPE_SECRET_KEY is not configured")
 
     stripe.api_key = settings.STRIPE_SECRET_KEY
+    payer = await _resolve_payer(session, school, sponsorship)
     attempt = await _reserve_attempt(
         session,
         school,
+        payer=payer,
         method=SchoolBillingMethod.CARD,
         client_idempotency_key=client_idempotency_key,
     )
@@ -313,26 +396,30 @@ async def create_school_checkout_session(
     if attempt.status != SchoolBillingAttemptStatus.CREATING:
         return _start_result(attempt)
 
-    customer_id = await _ensure_school_billing_customer(session, school, attempt)
+    customer_id = await _payer_customer(session, payer, attempt)
     app_url = settings.HUEY_BOOKS_APP_URL.rstrip("/")
     wriveted_id = str(school.wriveted_identifier)
+    metadata = _payer_metadata(attempt, payer)
+    subscription_data: dict = {"metadata": metadata}
+    if payer.is_sponsor:
+        subscription_data["description"] = f"Huey Books for {school.name}"
     params = {
         "mode": "subscription",
         "line_items": [{"price": attempt.configured_price_id, "quantity": 1}],
         "client_reference_id": wriveted_id,
-        "success_url": f"{app_url}/school/onboarding/success?session_id={{CHECKOUT_SESSION_ID}}",
-        "cancel_url": f"{app_url}/school/onboarding/cancelled",
+        "success_url": (
+            _sponsor_return_url(payer, "success")
+            if payer.is_sponsor
+            else f"{app_url}/school/onboarding/success?session_id={{CHECKOUT_SESSION_ID}}"
+        ),
+        "cancel_url": (
+            _sponsor_return_url(payer, "cancelled")
+            if payer.is_sponsor
+            else f"{app_url}/school/onboarding/cancelled"
+        ),
         "customer": customer_id,
-        "metadata": {
-            "wriveted_school_id": wriveted_id,
-            "school_billing_attempt_id": str(attempt.id),
-        },
-        "subscription_data": {
-            "metadata": {
-                "wriveted_school_id": wriveted_id,
-                "school_billing_attempt_id": str(attempt.id),
-            }
-        },
+        "metadata": metadata,
+        "subscription_data": subscription_data,
         "allow_promotion_codes": True,
         "expires_at": int(attempt.expires_at.timestamp()),
         "idempotency_key": f"{attempt.id}:checkout-session",
@@ -448,10 +535,14 @@ async def create_school_billing_portal_session(
         raise SchoolBillingError("STRIPE_SECRET_KEY is not configured")
 
     billing_status = await resolve_school_billing_status(session, school)
-    account = await school_billing_repository.get_account(
+    # A sponsored subscription is on the sponsor's customer, which the school
+    # must not manage; ``manage`` is true only for the school's own customer.
+    if not billing_status.capabilities.manage:
+        return None
+    account = await billing_account_repository.get_for_school(
         session, school.wriveted_identifier
     )
-    if billing_status.paid_subscription is None or account is None:
+    if account is None or not account.stripe_customer_id:
         return None
 
     stripe.api_key = settings.STRIPE_SECRET_KEY
@@ -487,8 +578,11 @@ async def create_school_invoice_subscription(
     billing_name: str | None = None,
     po_number: str | None = None,
     client_idempotency_key: str | None = None,
+    sponsorship: SchoolSponsorship | None = None,
 ) -> SchoolBillingStartResult:
     """Create a fully-automated net-terms invoice subscription for a school.
+
+    With ``sponsorship`` the invoice is issued to the sponsor's customer.
 
     Zero manual staff steps: Stripe finalises + emails the invoice, sends the
     reminder schedule, collects payment, and renews the same way each period.
@@ -519,9 +613,11 @@ async def create_school_invoice_subscription(
     school = persisted_school
 
     stripe.api_key = settings.STRIPE_SECRET_KEY
+    payer = await _resolve_payer(session, school, sponsorship)
     attempt = await _reserve_attempt(
         session,
         school,
+        payer=payer,
         method=SchoolBillingMethod.INVOICE,
         client_idempotency_key=client_idempotency_key,
         billing_email=billing_email,
@@ -534,7 +630,7 @@ async def create_school_invoice_subscription(
         return _start_result(attempt)
 
     wriveted_id = str(school.wriveted_identifier)
-    customer_id = await _ensure_school_billing_customer(session, school, attempt)
+    customer_id = await _payer_customer(session, payer, attempt)
     attempt_billing_email = attempt.billing_email
     if attempt_billing_email is None:
         raise SchoolBillingError("Invoice attempt has no billing email")
@@ -545,7 +641,11 @@ async def create_school_invoice_subscription(
         stripe.Customer.modify(
             customer_id,
             email=attempt_billing_email,
-            name=attempt_billing_name or school.name,
+            # One sponsor customer pays for several schools, so it keeps the
+            # account's name rather than one invoice's billing name.
+            name=payer.account.display_name
+            if payer.is_sponsor
+            else attempt_billing_name or school.name,
             idempotency_key=f"{attempt.id}:customer-update",
         )
         subscription = stripe.Subscription.create(
@@ -554,14 +654,18 @@ async def create_school_invoice_subscription(
             collection_method="send_invoice",
             days_until_due=attempt.invoice_days_until_due,
             metadata={
-                "wriveted_school_id": wriveted_id,
-                "school_billing_attempt_id": str(attempt.id),
+                **_payer_metadata(attempt, payer),
                 **(
                     {"purchase_order_number": attempt_po_number}
                     if attempt_po_number is not None
                     else {}
                 ),
             },
+            **(
+                {"description": f"Huey Books for {school.name}"}
+                if payer.is_sponsor
+                else {}
+            ),
             expand=["latest_invoice"],
             idempotency_key=f"{attempt.id}:invoice-subscription",
         )
@@ -614,6 +718,10 @@ async def create_school_invoice_subscription(
         latest_invoice.get("hosted_invoice_url") if latest_invoice else None
     )
 
+    if payer.is_sponsor:
+        # Stripe sends every invoice and reminder for this customer to the address
+        # just set, so the account records the same one.
+        payer.account.billing_email = attempt_billing_email
     attempt.stripe_customer_id = customer_id
     attempt.stripe_subscription_id = subscription.id
     attempt.stripe_invoice_id = invoice_id

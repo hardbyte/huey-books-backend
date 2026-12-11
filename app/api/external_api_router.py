@@ -20,6 +20,7 @@ from app.api.dashboards import router as dashboard_router
 from app.api.editions import router as edition_router
 from app.api.events import router as events_router
 from app.api.hydration import router as hydration_router
+from app.api.billing_accounts import router as billing_accounts_router
 from app.api.illustrators import router as illustrator_router
 from app.api.invitations import router as invitations_router
 from app.api.kpis import router as kpis_router
@@ -70,6 +71,7 @@ api_router.include_router(broadcast_router)
 api_router.include_router(broadcast_router_public)
 api_router.include_router(edition_router)
 api_router.include_router(events_router)
+api_router.include_router(billing_accounts_router)
 api_router.include_router(hydration_router)
 api_router.include_router(illustrator_router)
 api_router.include_router(kpis_router)

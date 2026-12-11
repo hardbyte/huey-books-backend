@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -41,6 +42,8 @@ class SubscriptionCreateIn(BaseModel):
     collection_method: str | None = None
     paid_at: datetime | None = None
     last_stripe_event_created_at: datetime | None = None
+    billing_account_id: UUID | None = None
+    school_sponsorship_id: UUID | None = None
 
 
 class SubscriptionUpdateIn(BaseModel):

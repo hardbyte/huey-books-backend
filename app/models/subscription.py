@@ -95,6 +95,29 @@ class Subscription(Base):
         default=SubscriptionProvider.STRIPE,
     )
 
+    # The payer, set once from the billing attempt. A subscription on another
+    # account's customer is a sponsorship of ``school``.
+    billing_account_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "billing_accounts.id",
+            name="fk_subscription_billing_account",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
+    school_sponsorship_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "school_sponsorships.id",
+            name="fk_subscription_school_sponsorship",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
+
     latest_checkout_session_id: Mapped[Optional[str]] = mapped_column(
         String, nullable=True, index=True
     )

@@ -18,6 +18,7 @@ from app import crud
 from app.config import get_settings
 from app.db.session import get_session_maker
 from app.models import School, User
+from app.models.billing_account import BillingAccount, BillingAccountOwnerKind
 from app.models.event import EventSlackChannel
 from app.models.product import Product
 from app.models.school import SchoolState
@@ -55,6 +56,8 @@ from app.services.school_emails import (
     render_school_activated_html,
     render_school_contribution_notice_html,
     render_school_renewal_reminder_html,
+    render_sponsor_renewal_reminder_html,
+    render_sponsored_school_paid_html,
 )
 from app.services.stripe_fields import stripe_field as _sget
 from app.services.stripe_price_cache import invalidate_price_cache
@@ -326,12 +329,15 @@ def _handle_durable_school_billing_event(
         )
         attempt.stripe_subscription_id = subscription.id
         _advance_event_watermark(attempt, event_created_at)
+        newly_paid = paid and attempt.status != SchoolBillingAttemptStatus.PAID
         if paid:
             attempt.status = SchoolBillingAttemptStatus.PAID
             _retire_comp_grants(session, attempt.school_id)
         school = locked_school
         if school is None:
             return True
+        if newly_paid:
+            _notify_school_of_sponsor_payment(session, school, attempt, subscription)
         recompute_school_access_sync(session, school)
         _record_school_billing_event(session, school, event_type, event_data, attempt)
         return True
@@ -375,6 +381,10 @@ def _handle_durable_school_billing_event(
             school=school,
         )
         if attempt is not None:
+            if attempt.status != SchoolBillingAttemptStatus.PAID:
+                _notify_school_of_sponsor_payment(
+                    session, school, attempt, subscription
+                )
             attempt.status = SchoolBillingAttemptStatus.PAID
             attempt.stripe_invoice_id = event_data.get("id")
             attempt.stripe_subscription_id = subscription.id
@@ -646,9 +656,22 @@ def _upsert_school_subscription(
     else:
         expiration = existing.expiration
     status = _sget(stripe_subscription, "status")
+    # The payer is set once from the attempt that created the subscription;
+    # later events without an attempt must not clear it.
+    payer = (
+        {
+            "billing_account_id": attempt.billing_account_id,
+            "school_sponsorship_id": attempt.school_sponsorship_id,
+        }
+        if attempt is not None
+        and attempt.billing_account_id is not None
+        and (existing is None or existing.billing_account_id is None)
+        else {}
+    )
     return subscription_repository.upsert(
         session,
         SubscriptionCreateIn(
+            **payer,
             id=subscription_id,
             type=SubscriptionType.SCHOOL,
             product_id=price_id,
@@ -671,6 +694,43 @@ def _upsert_school_subscription(
             ),
         ),
         commit=False,
+    )
+
+
+def _notify_school_of_sponsor_payment(
+    session,
+    school: School,
+    attempt: SchoolBillingAttempt,
+    subscription: Subscription,
+) -> None:
+    """Tell a sponsored school, once, who is paying and until when."""
+    if attempt.school_sponsorship_id is None or attempt.billing_account_id is None:
+        return
+    sponsor = session.get(BillingAccount, attempt.billing_account_id)
+    if sponsor is None:
+        return
+    onboarding = (school.info or {}).get("onboarding") or {}
+    recipients = school_repository.admin_emails(session, school.id)
+    if onboarding.get("contact_email"):
+        recipients = sorted({*recipients, onboarding["contact_email"]})
+    if not recipients:
+        return
+    send_email_reliable_sync(
+        db=session,
+        email_data={
+            "from_email": settings.BROADCAST_FROM_EMAIL,
+            "from_name": "Huey Books",
+            "to_emails": recipients,
+            "subject": f"{sponsor.display_name} is paying for {school.name} on Huey Books",
+            "html_content": render_sponsored_school_paid_html(
+                school.name,
+                sponsor.display_name,
+                subscription.expiration.date().isoformat()
+                if subscription.expiration
+                else None,
+            ),
+        },
+        email_type=EmailType.TRANSACTIONAL,
     )
 
 
@@ -837,14 +897,29 @@ def _invoice_subscription_id(invoice: dict) -> Optional[str]:
 def _resolve_school_from_metadata(
     session, stripe_object, object_type, stripe_customer
 ) -> Optional[School]:
-    """Resolve a school from ``metadata.wriveted_school_id`` on the customer, the
-    subscription, or (for invoices) the invoice's subscription."""
+    """Resolve the school a subscription or invoice is for.
+
+    The local subscription is authoritative. Customer metadata comes last: it
+    names the payer's own school, which for a sponsored subscription is not
+    the school being paid for.
+    """
+    subscription_id = (
+        stripe_object.get("id")
+        if object_type == "subscription"
+        else _invoice_subscription_id(stripe_object)
+        if object_type == "invoice"
+        else None
+    )
+    if subscription_id:
+        local = subscription_repository.get_by_id(session, subscription_id)
+        if local is not None and local.school_id is not None:
+            school = school_repository.get_by_wriveted_id(
+                session, wriveted_id=str(local.school_id)
+            )
+            if school is not None:
+                return school
+
     candidate_ids: list = []
-
-    if stripe_customer is not None:
-        cust_meta = _sget(stripe_customer, "metadata") or {}
-        candidate_ids.append(cust_meta.get("wriveted_school_id"))
-
     if object_type == "subscription":
         candidate_ids.append(
             (stripe_object.get("metadata") or {}).get("wriveted_school_id")
@@ -866,6 +941,10 @@ def _resolve_school_from_metadata(
                     error=str(e),
                 )
 
+    if stripe_customer is not None:
+        cust_meta = _sget(stripe_customer, "metadata") or {}
+        candidate_ids.append(cust_meta.get("wriveted_school_id"))
+
     for school_id in candidate_ids:
         if not school_id or school_id in ("undefined", "null"):
             continue
@@ -880,10 +959,18 @@ def _resolve_school_from_metadata(
     return None
 
 
-def _stamp_customer_school_metadata(stripe_customer, school: School) -> None:
+def _stamp_customer_school_metadata(session, stripe_customer, school: School) -> None:
     """Best-effort stamp of ``metadata.wriveted_school_id`` on the Stripe Customer
     so later customer/subscription/invoice events resolve the school directly."""
     if stripe_customer is None or school is None:
+        return
+    payer = session.execute(
+        select(BillingAccount).where(
+            BillingAccount.stripe_customer_id == _sget(stripe_customer, "id")
+        )
+    ).scalar_one_or_none()
+    if payer is not None and payer.school_id != school.wriveted_identifier:
+        # A sponsor's customer pays for many schools and must not name one.
         return
     metadata = _sget(stripe_customer, "metadata") or {}
     if metadata.get("wriveted_school_id") == str(school.wriveted_identifier):
@@ -1168,7 +1255,7 @@ def _handle_checkout_session_completed(
             )
 
     if school is not None:
-        _stamp_customer_school_metadata(stripe_customer, school)
+        _stamp_customer_school_metadata(session, stripe_customer, school)
 
     # ensure our db knows about the specified product
     stripe_price_id = stripe_subscription["items"]["data"][0]["price"]["id"]
@@ -1517,7 +1604,15 @@ def _handle_contribution_checkout_completed(
 
     access_until: Optional[str] = None
     stripe_customer_id: Optional[str] = None
-    if active_stripe_subscription is not None:
+    if (
+        active_stripe_subscription is not None
+        and _sponsor_of(session, active_stripe_subscription) is not None
+    ):
+        # Crediting the sponsor's customer balance would reduce whichever of the
+        # sponsor's invoices comes next, possibly for another school.
+        outcome = "sponsored"
+        crediting = "sponsored_support"
+    elif active_stripe_subscription is not None:
         stripe_customer_id = active_stripe_subscription.stripe_customer_id
         # A transient credit failure re-raises here (rolling back the claim); a
         # permanent one returns False.
@@ -1839,6 +1934,19 @@ def _apply_customer_balance_credit(
     return True
 
 
+def _sponsor_of(session, subscription: Subscription) -> BillingAccount | None:
+    """The paying account when it is not the subscription's own school."""
+    if subscription.billing_account_id is None:
+        return None
+    account = session.get(BillingAccount, subscription.billing_account_id)
+    if account is None or (
+        account.owner_kind == BillingAccountOwnerKind.SCHOOL
+        and account.school_id == subscription.school_id
+    ):
+        return None
+    return account
+
+
 def _handle_invoice_upcoming(session, event_data):
     """Remind an active school's contact that their subscription renews soon."""
     stripe_subscription_id = _invoice_subscription_id(event_data)
@@ -1853,8 +1961,15 @@ def _handle_invoice_upcoming(session, event_data):
     if school is None or school.state != SchoolState.ACTIVE:
         return
 
+    sponsor = _sponsor_of(session, subscription)
     onboarding = (school.info or {}).get("onboarding") or {}
-    to_email = onboarding.get("contact_email")
+    if sponsor is not None:
+        # The payer renews, so the payer is reminded.
+        to_email = sponsor.billing_email or event_data.get("customer_email")
+        contact_name = sponsor.display_name
+    else:
+        to_email = onboarding.get("contact_email")
+        contact_name = onboarding.get("contact_name")
     if not to_email:
         return
 
@@ -1874,9 +1989,19 @@ def _handle_invoice_upcoming(session, event_data):
             "from_email": settings.BROADCAST_FROM_EMAIL,
             "from_name": "Huey Books",
             "to_emails": [to_email],
-            "subject": f"{school.name} — your Huey Books subscription renews soon",
-            "html_content": render_school_renewal_reminder_html(
-                school.name, onboarding.get("contact_name"), amount_str, renewal_date
+            "subject": (
+                f"Your Huey Books sponsorship of {school.name} renews soon"
+                if sponsor is not None
+                else f"{school.name} — your Huey Books subscription renews soon"
+            ),
+            "html_content": (
+                render_sponsor_renewal_reminder_html(
+                    school.name, contact_name, amount_str, renewal_date
+                )
+                if sponsor is not None
+                else render_school_renewal_reminder_html(
+                    school.name, contact_name, amount_str, renewal_date
+                )
             ),
         },
         email_type=EmailType.TRANSACTIONAL,

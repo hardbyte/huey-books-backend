@@ -1,0 +1,728 @@
+"""Paying for a school through a billing account that sponsors it.
+
+See docs/billing-accounts-and-sponsorship.md. Stripe is mocked; webhook
+transitions run through ``process_stripe_event`` against the real database.
+"""
+
+import secrets
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import pytest
+import stripe
+from sqlalchemy import delete, select, text
+
+from app import crud
+from app.api.dependencies.security import create_user_access_token
+from app.models.billing_account import (
+    BillingAccount,
+    BillingAccountMember,
+    SchoolSponsorship,
+)
+from app.models.event_outbox import EventOutbox
+from app.models.product import Product
+from app.models.school import School, SchoolState
+from app.models.school_billing import (
+    SchoolBillingAccount,
+    SchoolBillingAttempt,
+)
+from app.models.stripe_contribution import StripeContributionReceipt
+from app.models.subscription import Subscription, SubscriptionType
+from app.models.user import User, UserAccountType
+from app.schemas.users.user_create import UserCreateIn
+from app.services import billing_accounts as billing_accounts_module
+from app.services import school_billing as school_billing_module
+from app.services import school_billing_status as school_billing_status_module
+from app.services import school_sponsorships as school_sponsorships_module
+from app.services.stripe_events import (
+    _handle_contribution_checkout_completed,
+    _resolve_school_from_metadata,
+    process_stripe_event,
+)
+from app.services.stripe_price_cache import StripePriceInfo
+
+PRICE_ID = "price_sponsored_school"
+
+
+class _SchoolBillingStripe:
+    """Customer creation lives in billing_accounts; follow school_billing's patch."""
+
+    def __getattr__(self, name):
+        return getattr(school_billing_module.stripe, name)
+
+
+@pytest.fixture(autouse=True)
+def _stripe_configured(monkeypatch):
+    settings = school_billing_module.settings
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", "sk_test")
+    monkeypatch.setattr(settings, "STRIPE_SCHOOL_PRICE_IDS", [PRICE_ID])
+    monkeypatch.setattr(settings, "STRIPE_SCHOOL_PRICE_IDS_BY_COUNTRY", {})
+    monkeypatch.setattr(settings, "SCHOOL_ADMIN_URL", "https://admin.hueybooks.test")
+    monkeypatch.setattr(billing_accounts_module, "stripe", _SchoolBillingStripe())
+    price = StripePriceInfo(
+        unit_amount=24000, currency="aud", interval="year", interval_count=1
+    )
+
+    async def _price(price_id, **kwargs):
+        return price
+
+    monkeypatch.setattr(school_billing_status_module, "get_price_info", _price)
+    monkeypatch.setattr(
+        school_billing_status_module, "get_price_info_sync", lambda *a, **k: price
+    )
+    monkeypatch.setattr(school_sponsorships_module, "get_price_info", _price)
+
+
+class World(SimpleNamespace):
+    def headers(self, user: User) -> dict:
+        return {"Authorization": f"bearer {create_user_access_token(user)}"}
+
+
+@pytest.fixture()
+def world(session):
+    """Two schools with administrators, a parent, and a stranger."""
+    session.merge(Product(id=PRICE_ID, name="School subscription"))
+    schools = []
+    for label in ("Sponsor", "Beneficiary"):
+        school = School(
+            name=f"{label} School {secrets.token_hex(4)}",
+            country_code="ATA",
+            state=SchoolState.INACTIVE,
+            info={"onboarding": {"contact_email": f"{label.lower()}@school.test"}},
+        )
+        session.add(school)
+        schools.append(school)
+    session.flush()
+
+    def user(name, **kwargs):
+        return crud.user.create(
+            db=session,
+            obj_in=UserCreateIn(
+                name=name, email=f"{secrets.token_hex(5)}@test.com", **kwargs
+            ),
+            commit=False,
+        )
+
+    w = World(
+        payer_school=schools[0],
+        school=schools[1],
+        payer_school_admin=user(
+            "Payer admin", type=UserAccountType.SCHOOL_ADMIN, school_id=schools[0].id
+        ),
+        school_admin=user(
+            "Beneficiary admin",
+            type=UserAccountType.SCHOOL_ADMIN,
+            school_id=schools[1].id,
+        ),
+        parent=user("A parent"),
+        stranger=user("A stranger"),
+    )
+    session.commit()
+    yield w
+
+    session.rollback()
+    school_ids = [s.wriveted_identifier for s in schools]
+    accounts = select(BillingAccount.id).where(
+        (BillingAccount.school_id.in_(school_ids))
+        | (BillingAccount.owner_user_id.in_([w.parent.id, w.stranger.id]))
+    )
+    session.execute(
+        delete(SchoolBillingAttempt).where(
+            SchoolBillingAttempt.school_id.in_(school_ids)
+        )
+    )
+    session.execute(delete(Subscription).where(Subscription.school_id.in_(school_ids)))
+    session.execute(
+        delete(SchoolSponsorship).where(SchoolSponsorship.school_id.in_(school_ids))
+    )
+    session.execute(
+        delete(BillingAccountMember).where(
+            BillingAccountMember.billing_account_id.in_(accounts)
+        )
+    )
+    session.execute(delete(BillingAccount).where(BillingAccount.id.in_(accounts)))
+    session.execute(
+        delete(SchoolBillingAccount).where(
+            SchoolBillingAccount.school_id.in_(school_ids)
+        )
+    )
+    for u in (w.payer_school_admin, w.school_admin, w.parent, w.stranger):
+        session.delete(session.get(User, u.id))
+    session.flush()
+    for s in schools:
+        session.delete(session.get(School, s.id))
+    session.commit()
+
+
+async def _person_account(async_client, w, user, name="Parents of the school"):
+    response = await async_client.post(
+        "/v1/billing-accounts",
+        headers=w.headers(user),
+        json={"owner_kind": "person", "display_name": name},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _offer(async_client, w, account, school, user):
+    return await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(user),
+        json={"school_id": str(school.wriveted_identifier), "message": "Go well"},
+    )
+
+
+async def _accepted_sponsorship(async_client, w, account, sponsor_user):
+    offered = await _offer(async_client, w, account, w.school, sponsor_user)
+    assert offered.status_code == 201, offered.text
+    accepted = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
+        f"{offered.json()['id']}/accept",
+        headers=w.headers(w.school_admin),
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "accepted"
+    return accepted.json()
+
+
+def _emails_with_subject(session, needle: str) -> list[dict]:
+    session.rollback()
+    rows = session.scalars(
+        select(EventOutbox).where(EventOutbox.event_type == "email_notification")
+    ).all()
+    return [
+        row.payload["email_data"]
+        for row in rows
+        if isinstance(row.payload, dict)
+        and needle in (row.payload.get("email_data") or {}).get("subject", "")
+    ]
+
+
+def _complete_checkout(retrieve, *, school, attempt, customer, subscription_id):
+    retrieve.return_value = {
+        "id": subscription_id,
+        "object": "subscription",
+        "customer": customer,
+        "status": "active",
+        "collection_method": "charge_automatically",
+        "current_period_end": int(
+            (datetime.utcnow() + timedelta(days=365)).timestamp()
+        ),
+        "items": {"data": [{"price": {"id": PRICE_ID}}]},
+        "metadata": {"school_billing_attempt_id": str(attempt.id)},
+    }
+    process_stripe_event(
+        "checkout.session.completed",
+        {
+            "id": attempt.stripe_checkout_session_id,
+            "object": "checkout.session",
+            "subscription": subscription_id,
+            "customer": customer,
+            "payment_status": "paid",
+            "client_reference_id": str(school.wriveted_identifier),
+            "metadata": {"school_billing_attempt_id": str(attempt.id)},
+        },
+        event_id=f"evt_{uuid4().hex}",
+        event_created=int(datetime.utcnow().timestamp()),
+    )
+
+
+@pytest.mark.asyncio
+@patch("app.services.stripe_events.StripeSubscription.retrieve")
+@patch("app.services.school_billing.stripe")
+async def test_parent_pays_for_school_after_it_accepts(
+    mock_stripe, retrieve, async_client, session, world
+):
+    w = world
+    account = await _person_account(async_client, w, w.parent)
+    assert account["owner_kind"] == "person"
+    sponsorship = await _accepted_sponsorship(async_client, w, account, w.parent)
+    assert _emails_with_subject(session, "offered to pay for")
+    assert _emails_with_subject(session, "accepted your Huey Books sponsorship")
+
+    mock_stripe.Customer.create.return_value = Mock(id="cus_parent")
+    mock_stripe.checkout.Session.create.return_value = Mock(
+        id=f"cs_{uuid4().hex}", url="https://checkout.test/sponsor"
+    )
+    started = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/checkout",
+        headers={**w.headers(w.parent), "Idempotency-Key": "sponsor-key"},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["checkout_url"] == "https://checkout.test/sponsor"
+
+    _, customer_kwargs = mock_stripe.Customer.create.call_args
+    # A sponsor's customer pays for many schools and must not name one.
+    assert "wriveted_school_id" not in customer_kwargs["metadata"]
+    assert customer_kwargs["name"] == "Parents of the school"
+    _, checkout = mock_stripe.checkout.Session.create.call_args
+    assert checkout["customer"] == "cus_parent"
+    assert checkout["client_reference_id"] == str(w.school.wriveted_identifier)
+    assert checkout["metadata"]["billing_account_id"] == account["id"]
+    assert checkout["metadata"]["school_sponsorship_id"] == sponsorship["id"]
+    assert checkout["subscription_data"]["description"] == (
+        f"Huey Books for {w.school.name}"
+    )
+    assert checkout["success_url"].startswith(
+        f"https://admin.hueybooks.test/billing-accounts/{account['id']}"
+    )
+
+    # The school sees that its sponsor is paying, but not the sponsor's link,
+    # and cannot reuse the sponsor's key or start a second payment meanwhile.
+    status = await async_client.get(
+        f"/v1/school/{w.school.wriveted_identifier}/billing-status",
+        headers=w.headers(w.school_admin),
+    )
+    assert status.status_code == 200, status.text
+    assert status.json()["current_attempt"]["checkout_url"] is None
+    assert status.json()["current_attempt"]["paid_by_sponsor"] is True
+    assert status.json()["capabilities"]["blocking_reason"] == (
+        "sponsor_attempt_in_progress"
+    )
+    for key in ("sponsor-key", "school-key"):
+        own = await async_client.post(
+            f"/v1/school/{w.school.wriveted_identifier}/checkout",
+            headers={**w.headers(w.school_admin), "Idempotency-Key": key},
+        )
+        assert own.status_code == 409, own.text
+        assert "sponsor" not in own.text.lower() or "checkout.test" not in own.text
+
+    attempt = session.scalar(
+        select(SchoolBillingAttempt).where(
+            SchoolBillingAttempt.school_id == w.school.wriveted_identifier
+        )
+    )
+    _complete_checkout(
+        retrieve,
+        school=w.school,
+        attempt=attempt,
+        customer="cus_parent",
+        subscription_id="sub_sponsored",
+    )
+
+    session.expire_all()
+    subscription = session.get(Subscription, "sub_sponsored")
+    assert str(subscription.billing_account_id) == account["id"]
+    assert str(subscription.school_sponsorship_id) == sponsorship["id"]
+    assert subscription.paid_at is not None
+    assert session.get(School, w.school.id).state == SchoolState.ACTIVE
+    assert _emails_with_subject(session, "is paying for")
+
+    status = await async_client.get(
+        f"/v1/school/{w.school.wriveted_identifier}/billing-status",
+        headers=w.headers(w.school_admin),
+    )
+    body = status.json()
+    assert body["entitlement"]["source"] == "paid_subscription"
+    assert body["payer"] == {
+        "kind": "sponsor",
+        "display_name": "Parents of the school",
+        "sponsorship_id": sponsorship["id"],
+    }
+    assert body["capabilities"]["manage"] is False
+    portal = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/billing-portal",
+        headers=w.headers(w.school_admin),
+    )
+    assert portal.status_code == 404
+
+    listed = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(w.parent),
+    )
+    assert listed.json()[0]["paying"] == "paying"
+
+    # A paying sponsorship is stopped in Stripe, not withdrawn here.
+    withdraw = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/withdraw",
+        headers=w.headers(w.parent),
+    )
+    assert withdraw.status_code == 409
+
+    # Past its paid-through date with a renewal unpaid, the subscription is
+    # still live in Stripe, so neither side can close the sponsorship.
+    live = session.get(Subscription, "sub_sponsored")
+    live.expiration = datetime.utcnow() - timedelta(days=1)
+    session.commit()
+    listed = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}/sponsorships",
+        headers=w.headers(w.parent),
+    )
+    assert listed.json()[0]["paying"] == "lapsed"
+    for path, user in (
+        (
+            f"/v1/billing-accounts/{account['id']}/sponsorships/"
+            f"{sponsorship['id']}/withdraw",
+            w.parent,
+        ),
+        (
+            f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
+            f"{sponsorship['id']}/end",
+            w.school_admin,
+        ),
+    ):
+        refused = await async_client.post(path, headers=w.headers(user))
+        assert refused.status_code == 409, (path, refused.text)
+
+    # A later event with no attempt keeps the recorded payer.
+    retrieve.return_value = {**retrieve.return_value, "metadata": {}}
+    process_stripe_event(
+        "customer.subscription.updated",
+        {"id": "sub_sponsored", "object": "subscription", "customer": "cus_parent"},
+        event_id=f"evt_{uuid4().hex}",
+        event_created=int(datetime.utcnow().timestamp()) + 5,
+    )
+    session.expire_all()
+    assert (
+        str(session.get(Subscription, "sub_sponsored").billing_account_id)
+        == (account["id"])
+    )
+
+
+@pytest.mark.asyncio
+@patch("app.services.school_billing.stripe")
+async def test_school_sponsors_another_school_by_invoice_once(
+    mock_stripe, async_client, session, world
+):
+    w = world
+    created = await async_client.post(
+        "/v1/billing-accounts",
+        headers=w.headers(w.payer_school_admin),
+        json={
+            "owner_kind": "school",
+            "school_id": str(w.payer_school.wriveted_identifier),
+        },
+    )
+    assert created.status_code == 201, created.text
+    account = created.json()
+    assert account["display_name"] == w.payer_school.name
+
+    self_offer = await _offer(
+        async_client, w, account, w.payer_school, w.payer_school_admin
+    )
+    assert self_offer.status_code == 422
+
+    sponsorship = await _accepted_sponsorship(
+        async_client, w, account, w.payer_school_admin
+    )
+    mock_stripe.Customer.create.return_value = Mock(id="cus_payer_school")
+    mock_stripe.Subscription.create.return_value = stripe.Subscription.construct_from(
+        {
+            "id": "sub_invoice_sponsored",
+            "object": "subscription",
+            "latest_invoice": {"id": "in_sponsored", "hosted_invoice_url": "https://i"},
+        },
+        "sk_test",
+    )
+    invoice = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}"
+        "/invoice-subscription",
+        headers={**w.headers(w.payer_school_admin), "Idempotency-Key": "inv-1"},
+        json={"billing_email": "bursar@example.com"},
+    )
+    assert invoice.status_code == 200, invoice.text
+    _, customer_kwargs = mock_stripe.Customer.create.call_args
+    # The paying school's own customer names the paying school.
+    assert customer_kwargs["metadata"]["wriveted_school_id"] == str(
+        w.payer_school.wriveted_identifier
+    )
+    _, modify_kwargs = mock_stripe.Customer.modify.call_args
+    assert modify_kwargs["name"] == w.payer_school.name
+    _, sub_kwargs = mock_stripe.Subscription.create.call_args
+    assert sub_kwargs["description"] == f"Huey Books for {w.school.name}"
+    assert sub_kwargs["metadata"]["wriveted_school_id"] == str(
+        w.school.wriveted_identifier
+    )
+
+    # The beneficiary has net-terms access while the sponsor's invoice is open.
+    session.expire_all()
+    assert session.get(School, w.school.id).state == SchoolState.ACTIVE
+    assert session.get(School, w.payer_school.id).state == SchoolState.INACTIVE
+
+    process_stripe_event(
+        "invoice.voided",
+        {"id": "in_sponsored", "object": "invoice", "customer": "cus_payer_school"},
+        event_id=f"evt_{uuid4().hex}",
+        event_created=int(datetime.utcnow().timestamp()),
+    )
+    session.expire_all()
+    assert session.get(School, w.school.id).state == SchoolState.INACTIVE
+
+    again = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}"
+        "/invoice-subscription",
+        headers={**w.headers(w.payer_school_admin), "Idempotency-Key": "inv-2"},
+        json={"billing_email": "bursar@example.com"},
+    )
+    assert again.status_code == 409, again.text
+    assert "card" in again.json()["detail"]
+
+
+def test_sponsored_events_resolve_the_beneficiary_not_the_payer(session, world):
+    """Customer metadata names the paying school; the local row wins."""
+    w = world
+    session.add(
+        Subscription(
+            id="sub_resolve",
+            school_id=w.school.wriveted_identifier,
+            type=SubscriptionType.SCHOOL,
+            stripe_customer_id="cus_payer_school",
+            product_id=PRICE_ID,
+            is_active=True,
+            paid_at=datetime.utcnow(),
+            expiration=datetime.utcnow() + timedelta(days=30),
+        )
+    )
+    session.commit()
+    payer_customer = {
+        "id": "cus_payer_school",
+        "metadata": {"wriveted_school_id": str(w.payer_school.wriveted_identifier)},
+    }
+    resolved = _resolve_school_from_metadata(
+        session,
+        {"id": "in_x", "object": "invoice", "subscription": "sub_resolve"},
+        "invoice",
+        payer_customer,
+    )
+    assert resolved.id == w.school.id
+
+
+@pytest.mark.asyncio
+async def test_offer_rules_and_authority(async_client, session, world):
+    w = world
+    account = await _person_account(async_client, w, w.parent)
+
+    # Strangers cannot see or use someone else's account.
+    for method, path in (
+        ("get", f"/v1/billing-accounts/{account['id']}"),
+        ("get", f"/v1/billing-accounts/{account['id']}/sponsorships"),
+    ):
+        response = await getattr(async_client, method)(
+            path, headers=w.headers(w.stranger)
+        )
+        assert response.status_code == 404, (path, response.text)
+    stolen = await _offer(async_client, w, account, w.school, w.stranger)
+    assert stolen.status_code == 404
+
+    # A school nobody can accept for is refused.
+    session.execute(
+        text("UPDATE educators SET school_id = NULL WHERE id = :id"),
+        {"id": w.school_admin.id},
+    )
+    session.commit()
+    nobody = await _offer(async_client, w, account, w.school, w.parent)
+    assert nobody.status_code == 409, nobody.text
+    session.execute(
+        text("UPDATE educators SET school_id = :school WHERE id = :id"),
+        {"school": w.school.id, "id": w.school_admin.id},
+    )
+    session.commit()
+
+    first = await _offer(async_client, w, account, w.school, w.parent)
+    again = await _offer(async_client, w, account, w.school, w.parent)
+    assert first.status_code == again.status_code == 201
+    assert first.json()["id"] == again.json()["id"]
+    sponsorship_id = first.json()["id"]
+
+    # Only the beneficiary's administrators answer.
+    wrong_school = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/{sponsorship_id}/accept",
+        headers=w.headers(w.payer_school_admin),
+    )
+    assert wrong_school.status_code == 404
+    listed = await async_client.get(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships",
+        headers=w.headers(w.school_admin),
+    )
+    assert listed.json()[0]["sponsor_name"] == "Parents of the school"
+    assert listed.json()[0]["latest_attempt"] is None
+
+    # Unaccepted offers cannot be paid.
+    unpaid = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship_id}/checkout",
+        headers=w.headers(w.parent),
+    )
+    assert unpaid.status_code == 409
+
+    declined = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/{sponsorship_id}/decline",
+        headers=w.headers(w.school_admin),
+    )
+    assert declined.json()["status"] == "declined"
+    assert _emails_with_subject(session, "declined your Huey Books sponsorship")
+
+    # An expired offer cannot be accepted.
+    renewed = await _offer(async_client, w, account, w.school, w.parent)
+    session.execute(
+        text("UPDATE school_sponsorships SET expires_at = :past WHERE id = :id"),
+        {
+            "past": datetime.now(timezone.utc) - timedelta(minutes=1),
+            "id": renewed.json()["id"],
+        },
+    )
+    session.commit()
+    late = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
+        f"{renewed.json()['id']}/accept",
+        headers=w.headers(w.school_admin),
+    )
+    assert late.status_code == 409
+    session.expire_all()
+    assert session.get(SchoolSponsorship, renewed.json()["id"]).status == "expired"
+
+
+@pytest.mark.asyncio
+async def test_billing_admins_are_explicit(async_client, session, world):
+    w = world
+    account = await _person_account(async_client, w, w.parent)
+    added = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/members",
+        headers=w.headers(w.parent),
+        json={"email": w.stranger.email},
+    )
+    assert added.status_code == 204, added.text
+    shared = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
+    )
+    assert shared.status_code == 200
+    # The owner of a personal account cannot be removed by someone they added.
+    owner = await async_client.delete(
+        f"/v1/billing-accounts/{account['id']}/members/{w.parent.id}",
+        headers=w.headers(w.stranger),
+    )
+    assert owner.status_code == 409
+    removed = await async_client.delete(
+        f"/v1/billing-accounts/{account['id']}/members/{w.stranger.id}",
+        headers=w.headers(w.parent),
+    )
+    assert removed.status_code == 204
+    last = await async_client.delete(
+        f"/v1/billing-accounts/{account['id']}/members/{w.parent.id}",
+        headers=w.headers(w.parent),
+    )
+    assert last.status_code == 409
+    gone = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
+    )
+    assert gone.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_school_ends_an_unpaid_sponsorship(async_client, session, world):
+    w = world
+    account = await _person_account(async_client, w, w.parent)
+    sponsorship = await _accepted_sponsorship(async_client, w, account, w.parent)
+    ended = await async_client.post(
+        f"/v1/school/{w.school.wriveted_identifier}/sponsorships/"
+        f"{sponsorship['id']}/end",
+        headers=w.headers(w.school_admin),
+    )
+    assert ended.status_code == 200, ended.text
+    assert ended.json()["status"] == "ended"
+    unpaid = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/checkout",
+        headers=w.headers(w.parent),
+    )
+    assert unpaid.status_code == 409
+
+
+@patch("app.services.stripe_events.StripeCustomer")
+def test_contribution_to_sponsored_school_leaves_sponsor_billing_alone(
+    mock_customer, session, world
+):
+    w = world
+    account = BillingAccount(
+        owner_kind="person",
+        owner_user_id=w.parent.id,
+        display_name="A parent",
+        stripe_customer_id="cus_parent_contrib",
+    )
+    session.add(account)
+    session.flush()
+    session.add(
+        Subscription(
+            id="sub_sponsored_contrib",
+            school_id=w.school.wriveted_identifier,
+            type=SubscriptionType.SCHOOL,
+            stripe_customer_id="cus_parent_contrib",
+            billing_account_id=account.id,
+            product_id=PRICE_ID,
+            is_active=True,
+            paid_at=datetime.utcnow(),
+            expiration=datetime.utcnow() + timedelta(days=300),
+        )
+    )
+    session.commit()
+
+    checkout_id = f"cs_contrib_{uuid4().hex}"
+    _handle_contribution_checkout_completed(
+        session,
+        session.get(School, w.school.id),
+        {
+            "id": checkout_id,
+            "object": "checkout.session",
+            "metadata": {"kind": "school_contribution"},
+            "client_reference_id": str(w.school.wriveted_identifier),
+            "payment_status": "paid",
+            "amount_total": 2500,
+            "currency": "aud",
+            "customer_details": {"email": "donor@example.test"},
+        },
+    )
+    session.commit()
+
+    mock_customer.create_balance_transaction.assert_not_called()
+    receipt = session.get(StripeContributionReceipt, checkout_id)
+    assert receipt.crediting == "sponsored_support"
+    session.execute(
+        delete(StripeContributionReceipt).where(
+            StripeContributionReceipt.checkout_session_id == checkout_id
+        )
+    )
+    session.commit()
+
+
+def test_renewal_reminder_goes_to_the_sponsor(session, world):
+    w = world
+    w.school.state = SchoolState.ACTIVE
+    account = BillingAccount(
+        owner_kind="person",
+        owner_user_id=w.parent.id,
+        display_name="A parent",
+        billing_email="parent@payer.test",
+        stripe_customer_id="cus_parent_renewal",
+    )
+    session.add(account)
+    session.flush()
+    session.add(
+        Subscription(
+            id="sub_sponsored_renewal",
+            school_id=w.school.wriveted_identifier,
+            type=SubscriptionType.SCHOOL,
+            stripe_customer_id="cus_parent_renewal",
+            billing_account_id=account.id,
+            product_id=PRICE_ID,
+            is_active=True,
+            paid_at=datetime.utcnow(),
+            expiration=datetime.utcnow() + timedelta(days=10),
+        )
+    )
+    session.commit()
+
+    with patch("app.services.stripe_events.StripeCustomer.retrieve") as retrieve:
+        retrieve.return_value = {"id": "cus_parent_renewal", "metadata": {}}
+        process_stripe_event(
+            "invoice.upcoming",
+            {
+                "object": "invoice",
+                "customer": "cus_parent_renewal",
+                "subscription": "sub_sponsored_renewal",
+                "amount_due": 24000,
+                "currency": "aud",
+            },
+            event_id=f"evt_{uuid4().hex}",
+        )
+    emails = _emails_with_subject(session, f"sponsorship of {w.school.name}")
+    assert [email["to_emails"] for email in emails] == [["parent@payer.test"]]

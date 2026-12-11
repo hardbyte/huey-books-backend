@@ -165,7 +165,8 @@ def _contribution_outcome_sentence(
     """Accurate outcome copy shared by the payer and school contribution emails.
 
     ``outcome`` is one of ``credited``, ``activated``, ``extended``,
-    ``supported`` (the school already has open access, which is unchanged), or
+    ``supported`` (the school already has open access, which is unchanged),
+    ``sponsored`` (a sponsor pays the school's subscription), or
     ``received`` (a fallback when the contribution could not be applied
     automatically and needs manual handling).
     """
@@ -196,6 +197,16 @@ def _contribution_outcome_sentence(
             if third_person
             else f"<p>{school} keeps its access to Huey Books as it is, and your "
             "contribution helps keep Huey running for every school.</p>"
+        )
+    if outcome == "sponsored":
+        return (
+            "<p>Your school's subscription is already paid for by a sponsor, so "
+            "this contribution doesn't change your billing. It helps keep Huey "
+            "running for every school.</p>"
+            if third_person
+            else f"<p>{school}'s subscription is already paid for by a sponsor, so "
+            "your contribution doesn't change its billing. It helps keep Huey "
+            "running for every school.</p>"
         )
     if outcome == "extended":
         return (
@@ -255,6 +266,104 @@ def render_school_contribution_notice_html(
         f"<p>A supporter has contributed{gift} toward {escape(school_name)}'s "
         "Huey Books subscription.</p>"
         f"{outcome_html}"
+        "<p>Happy reading,<br>The Huey Books team</p>"
+    )
+
+
+def render_sponsor_renewal_reminder_html(
+    school_name: str,
+    sponsor_name: Optional[str],
+    amount: Optional[str],
+    renewal_date: Optional[str],
+) -> str:
+    """Sent to a sponsor ahead of renewing a school they pay for."""
+    greeting = f"Hi {escape(sponsor_name)}," if sponsor_name else "Hi there,"
+    when = f" on {escape(renewal_date)}" if renewal_date else " soon"
+    cost = f" for {escape(amount)}" if amount else ""
+    return _shell(
+        f"<h2>Your sponsorship of {escape(school_name)} renews{when}</h2>"
+        f"<p>{greeting}</p>"
+        f"<p>Thank you for paying for {escape(school_name)}'s Huey Books "
+        f"subscription. It will renew{when}{cost}, so the school keeps its "
+        "access without interruption.</p>"
+        "<p>No action is needed to continue. To change your card or stop "
+        "renewing, open the billing portal from your billing account.</p>"
+        "<p>Happy reading,<br>The Huey Books team</p>"
+    )
+
+
+def render_sponsored_school_paid_html(
+    school_name: str, sponsor_name: str, paid_until: Optional[str]
+) -> str:
+    """Sent to a school once a sponsor's payment covers its subscription."""
+    until = f" until {escape(paid_until)}" if paid_until else ""
+    return _shell(
+        f"<h2>{escape(sponsor_name)} is paying for {escape(school_name)}</h2>"
+        "<p>Hi there,</p>"
+        f"<p>{escape(sponsor_name)} has paid for {escape(school_name)}'s Huey "
+        f"Books subscription, so your school has access{until}. It renews "
+        "automatically while they keep sponsoring you.</p>"
+        "<p>Happy reading,<br>The Huey Books team</p>"
+    )
+
+
+def render_sponsorship_offer_html(
+    school_name: str,
+    sponsor_name: str,
+    message: Optional[str],
+    review_url: str,
+) -> str:
+    """Sent to a school's administrators when someone offers to pay for it."""
+    note = (
+        f'<blockquote style="border-left:3px solid #eee;margin:0;padding-left:12px;">'
+        f"{escape(message)}</blockquote>"
+        if message
+        else ""
+    )
+    return _shell(
+        f"<h2>{escape(sponsor_name)} offered to pay for {escape(school_name)}</h2>"
+        "<p>Hi there,</p>"
+        f"<p>{escape(sponsor_name)} would like to pay for {escape(school_name)}'s "
+        "Huey Books subscription. Nothing is charged to your school, and nothing "
+        "happens until a school administrator accepts.</p>"
+        f"{note}"
+        f"{_button(review_url, 'Review the offer')}"
+        "<p>If you don't recognise this sponsor, you can decline the offer or "
+        "ignore this email; it expires in 30 days.</p>"
+        "<p>Happy reading,<br>The Huey Books team</p>"
+    )
+
+
+def render_sponsorship_response_html(
+    school_name: str, accepted: bool, account_url: str
+) -> str:
+    """Sent to a sponsor when a school accepts or declines their offer."""
+    if accepted:
+        body = (
+            f"<h2>{escape(school_name)} accepted your offer</h2>"
+            "<p>Hi there,</p>"
+            f"<p>{escape(school_name)} has accepted your offer to pay for its Huey "
+            "Books subscription. Set up payment to start it.</p>"
+            f"{_button(account_url, 'Set up payment')}"
+        )
+    else:
+        body = (
+            f"<h2>{escape(school_name)} declined your offer</h2>"
+            "<p>Hi there,</p>"
+            f"<p>{escape(school_name)} has declined your offer to pay for its "
+            "Huey Books subscription. Nothing has been charged.</p>"
+        )
+    return _shell(body + "<p>Thank you,<br>The Huey Books team</p>")
+
+
+def render_sponsorship_withdrawn_html(school_name: str, sponsor_name: str) -> str:
+    """Sent to a school when its sponsor withdraws before paying."""
+    return _shell(
+        f"<h2>{escape(sponsor_name)} withdrew their sponsorship</h2>"
+        "<p>Hi there,</p>"
+        f"<p>{escape(sponsor_name)} is no longer offering to pay for "
+        f"{escape(school_name)}'s Huey Books subscription. Nothing was charged. "
+        "Your school can still pay for itself from its billing page.</p>"
         "<p>Happy reading,<br>The Huey Books team</p>"
     )
 

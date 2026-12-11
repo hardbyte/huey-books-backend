@@ -24,10 +24,10 @@ import pytest
 import stripe
 from sqlalchemy import select
 
+from app.models.billing_account import BillingAccount, BillingAccountOwnerKind
 from app.models.product import Product
 from app.models.school import School, SchoolState
 from app.models.school_billing import (
-    SchoolBillingAccount,
     SchoolBillingAttempt,
     SchoolBillingAttemptStatus,
     SchoolBillingMethod,
@@ -35,6 +35,7 @@ from app.models.school_billing import (
 from app.models.subscription import Subscription, SubscriptionType
 from app.repositories.school_repository import school_repository
 from app.repositories.subscription_repository import subscription_repository
+from app.services import billing_accounts as billing_accounts_module
 from app.services import school_billing as school_billing_module
 from app.services.school_access import (
     INVOICE_PENDING_GRANT_SOURCE,
@@ -58,6 +59,21 @@ from app.services.stripe_events import (
 )
 
 INVOICE_PRICE_ID = "price_invoice_school"
+
+
+class _SchoolBillingStripe:
+    """Customer creation moved to billing_accounts; follow school_billing's patch."""
+
+    def __getattr__(self, name):
+        return getattr(school_billing_module.stripe, name)
+
+    def __setattr__(self, name, value):
+        setattr(school_billing_module.stripe, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _customers_follow_school_billing_stripe(monkeypatch):
+    monkeypatch.setattr(billing_accounts_module, "stripe", _SchoolBillingStripe())
 
 
 # --------------------------------------------------------------------------- #
@@ -530,7 +546,17 @@ async def test_create_invoice_subscription_grants_access_and_calls_stripe(
         school.wriveted_identifier
     )
     assert "school_billing_attempt_id" not in cust_kwargs["metadata"]
-    assert cust_kwargs["idempotency_key"] == (f"{result.attempt_id}:customer-create")
+    # Keyed by the payer, not the attempt, so concurrent first payments for one
+    # school share a Stripe customer instead of orphaning one.
+    account = await async_session.scalar(
+        select(BillingAccount).where(
+            BillingAccount.school_id == school.wriveted_identifier
+        )
+    )
+    assert account.stripe_customer_id == customer_id
+    assert cust_kwargs["idempotency_key"] == (
+        f"billing-account:{account.id}:customer-create"
+    )
     assert "invoice_settings" not in cust_kwargs
     mock_stripe.Invoice.modify.assert_called_once_with(
         "in_new",
@@ -1110,8 +1136,10 @@ async def test_billing_portal_returns_url_for_real_subscription(
         )
     )
     async_session.add(
-        SchoolBillingAccount(
+        BillingAccount(
+            owner_kind=BillingAccountOwnerKind.SCHOOL.value,
             school_id=school.wriveted_identifier,
+            display_name=school.name,
             stripe_customer_id="cus_portal",
         )
     )
