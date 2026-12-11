@@ -1,4 +1,13 @@
+# Run by the huey-books-backend-pr-cleanup trigger when a PR closes: the PR
+# Cleanup workflow publishes the PR number to the huey-backend-pr-closed topic.
 steps:
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    id: Validate-PR-Number
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        [[ "$_PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid PR number: $_PR_NUMBER" >&2; exit 1; }
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     id: Deploy-PR-Cleanup-Job
     entrypoint: gcloud
@@ -8,7 +17,9 @@ steps:
       - deploy
       - wriveted-api-pr-cleanup
       - "--region=$_DEPLOY_REGION"
-      - "--image=$_GCR_HOSTNAME/$PROJECT_ID/$REPO_NAME/$_SERVICE_NAME:pr-$_PR_NUMBER"
+      # Any recent image carries the drop script; a PR's own image may never
+      # have been built.
+      - "--image=$_GCR_HOSTNAME/$PROJECT_ID/$REPO_NAME/$_SERVICE_NAME:latest"
       - "--command=/bin/bash"
       - "--args=-c,/app/scripts/drop-pr-database.sh"
       - "--tasks=1"
@@ -35,6 +46,24 @@ steps:
       - execute
       - wriveted-api-pr-cleanup
       - "--region=$_DEPLOY_REGION"
+      - "--wait"
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    id: Remove-PR-Traffic-Tags
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        for service in "$_SERVICE_NAME" "$_SERVICE_NAME-internal"; do
+          tags=$$(gcloud run services describe "$$service" --region="$_DEPLOY_REGION" \
+            --format='value(status.traffic[].tag)')
+          if tr ';,' '\n\n' <<<"$$tags" | grep -qx "pr-$_PR_NUMBER"; then
+            gcloud run services update-traffic "$$service" --region="$_DEPLOY_REGION" \
+              --remove-tags="pr-$_PR_NUMBER"
+          else
+            echo "$$service has no pr-$_PR_NUMBER tag"
+          fi
+        done
 substitutions:
   _GCR_HOSTNAME: asia.gcr.io
   _SERVICE_NAME: wriveted-api-development

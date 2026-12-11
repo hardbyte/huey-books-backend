@@ -8,16 +8,20 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCR_ACCESS }}
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
-      - name: Run PR cleanup build
+      # The huey-books-backend-pr-cleanup Cloud Build trigger (hardbyte-iac)
+      # drops the PR's preview database and traffic tags. Its result is in
+      # Cloud Build, not this job.
+      - name: Request preview cleanup
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gcloud config set project wriveted-api
-          gcloud builds submit \
-            --config=.cloudbuild/cloudbuild-pr-cleanup.yaml \
-            --substitutions=_PR_NUMBER=${{ github.event.pull_request.number }}
+          gcloud pubsub topics publish huey-backend-pr-closed \
+            --project=wriveted-api \
+            --attribute="pr_number=${PR_NUMBER}" \
+            --message="pr-closed"
