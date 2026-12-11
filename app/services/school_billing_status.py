@@ -41,9 +41,7 @@ INVOICE_PREPARATION_FAILURE_MESSAGE = (
 # Stripe Checkout rejects a trial_end less than 48 hours away. The margin covers
 # the gap between computing the date here and Stripe receiving the request.
 MIN_TRIAL_LEAD = timedelta(hours=48, minutes=15)
-# Stripe's longest allowed trial. A grant running past it gets no trial rather
-# than a capped one: a cap would move with the clock, and a replayed Stripe
-# request must repeat the original parameters exactly.
+# Stripe's longest allowed trial.
 MAX_TRIAL_LENGTH = timedelta(days=730)
 
 
@@ -55,8 +53,8 @@ def free_access_trial_end(
     A school still inside free access (an invite, staff or contribution grant)
     that subscribes keeps that time free: the Stripe subscription starts with a
     trial ending when the grant does, so the paid year follows the free months
-    instead of overlapping them. A grant Stripe would not accept as a trial end
-    (under 48 hours away, or beyond its longest trial) means paying now.
+    instead of overlapping them. A grant ending under 48 hours away means
+    paying now; one beyond Stripe's longest trial is capped to it.
     """
     grant_end = max(
         (
@@ -69,11 +67,9 @@ def free_access_trial_end(
         ),
         default=None,
     )
-    if grant_end is None:
+    if grant_end is None or grant_end < now + MIN_TRIAL_LEAD:
         return None
-    if grant_end < now + MIN_TRIAL_LEAD or grant_end > now + MAX_TRIAL_LENGTH:
-        return None
-    return grant_end
+    return min(grant_end, now + MAX_TRIAL_LENGTH)
 
 
 async def resolve_free_access_trial_end(
@@ -266,7 +262,7 @@ def _build_school_billing_status(
         blocking_reason = "billing_not_configured"
     else:
         blocking_reason = None
-    if offer is not None:
+    if offer is not None and can_start:
         offer = offer.model_copy(
             update={"trial_ends_at": free_access_trial_end(subscriptions, now)}
         )

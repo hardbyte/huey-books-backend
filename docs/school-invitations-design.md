@@ -155,9 +155,11 @@ when the card will be charged or the invoice issued.
 
 - **48-hour edge.** Stripe Checkout rejects a `trial_end` under 48 hours away. A
   grant ending sooner than 48 hours and 15 minutes from now gets no trial: the
-  school pays now and the grant is retired as before. A grant longer than
-  Stripe's 730-day maximum also gets no trial, since a capped date would change
-  between a request and its idempotent replay.
+  school pays now and the grant is retired as before. A grant beyond Stripe's
+  730-day maximum gets a 730-day trial.
+- **Fixed per attempt.** The trial end is stored on the billing attempt when it
+  is reserved, so a retried Stripe request repeats it exactly even if the grant
+  changed in between.
 - **During the trial** the checkout completes with `no_payment_required` (card
   saved, nothing charged) and the subscription row is `trialing`. The free grant
   is kept: cancelling during the trial must not end the free months early. Both
@@ -174,7 +176,9 @@ when the card will be charged or the invoice issued.
   trial ends, Stripe issues the real invoice and `invoice.finalized` gives the
   school an `invoice_pending` grant until the due date plus
   `INVOICE_PENDING_GRACE_DAYS`. The same rule now covers every send-invoice
-  renewal, which previously lapsed on the day its invoice was issued.
+  renewal, which previously lapsed on the day its invoice was issued. Only
+  `subscription_cycle` invoices that Stripe still reports as open qualify, so a
+  proration or final invoice, or one already voided, grants nothing.
 
 Stripe finalizes a renewal invoice about an hour after the period ends. The
 lapse sweep runs every six hours, so a sweep in that hour can briefly mark the

@@ -274,6 +274,12 @@ def _handle_durable_school_billing_event(
             # school/attempt row lock is acquired.
             _sync_stripe_price_with_wriveted_product(session, price_id)
 
+    renewal_net_terms_until = (
+        _renewal_net_terms_until(session, event_data)
+        if event_type == "invoice.finalized"
+        else None
+    )
+
     locked_school: School | None = None
     if attempt is not None:
         locked_school = lock_school_access_sync(session, attempt.school_id)
@@ -515,7 +521,10 @@ def _handle_durable_school_billing_event(
             attempt.hosted_invoice_url = event_data.get("hosted_invoice_url")
             attempt.failure_reason = None
             _advance_event_watermark(attempt, event_created_at)
-        _grant_net_terms_for_renewal_invoice(session, event_data, attempt)
+        if renewal_net_terms_until is not None:
+            _grant_net_terms_for_renewal_invoice(
+                session, event_data, renewal_net_terms_until, attempt
+            )
         return attempt is not None
     return False
 
@@ -530,33 +539,35 @@ def _is_trialing(stripe_subscription) -> bool:
     return _sget(stripe_subscription, "status") == "trialing"
 
 
-def _grant_net_terms_for_renewal_invoice(
-    session, event_data: dict, attempt: SchoolBillingAttempt | None
-) -> None:
-    """Keep a send-invoice school active while its renewal invoice is in terms.
+def _renewal_net_terms_until(session, event_data: dict) -> datetime | None:
+    """How long a finalized renewal invoice keeps its school active, if at all.
 
     A subscription's paid-through date only moves on ``invoice.paid``, so a
     school paying by invoice would otherwise lapse the day its renewal (or
     post-trial) invoice is issued. The first invoice of a new subscription is
-    covered by the grant made when billing started, so only a subscription that
-    was already paid for (or trialled) qualifies.
+    covered by the grant made when billing started, so only a cycle invoice on a
+    subscription that was already paid for (or trialled) qualifies.
+
+    Calls Stripe, so it runs before any school or attempt row lock is taken.
     """
     if event_data.get("collection_method") != "send_invoice":
-        return
+        return None
+    if event_data.get("billing_reason") != "subscription_cycle":
+        return None
     if event_data.get("status") != "open" or not event_data.get("amount_due"):
-        return
+        return None
     due_date = event_data.get("due_date")
     invoice_id = event_data.get("id")
     subscription_id = _invoice_subscription_id(event_data)
     if due_date is None or invoice_id is None or subscription_id is None:
-        return
+        return None
     local_subscription = subscription_repository.get_by_id(session, subscription_id)
     if (
         local_subscription is None
         or local_subscription.school_id is None
         or local_subscription.paid_at is None
     ):
-        return
+        return None
     grant_until = datetime.utcfromtimestamp(due_date) + timedelta(
         days=settings.INVOICE_PENDING_GRACE_DAYS
     )
@@ -565,25 +576,47 @@ def _grant_net_terms_for_renewal_invoice(
         and local_subscription.expiration >= grant_until
     ):
         # Already paid: invoice.paid was delivered first.
-        return
+        return None
     # Event order is not guaranteed: a void or write-off delivered before this
     # event would otherwise be undone by a grant from its stale "open" payload.
     if _sget(StripeInvoice.retrieve(invoice_id), "status") != "open":
-        return
+        return None
+    return grant_until
+
+
+def _grant_net_terms_for_renewal_invoice(
+    session,
+    event_data: dict,
+    grant_until: datetime,
+    attempt: SchoolBillingAttempt | None,
+) -> None:
+    subscription_id = _invoice_subscription_id(event_data)
+    local_subscription = subscription_repository.get_by_id(session, subscription_id)
     school = lock_school_access_sync(session, local_subscription.school_id)
     if school is None:
+        return
+    local_subscription = session.execute(
+        select(Subscription)
+        .where(Subscription.id == subscription_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if (
+        local_subscription.expiration is not None
+        and local_subscription.expiration >= grant_until
+    ):
         return
     grant_invoice_pending_access_sync(
         session,
         school,
         grant_until,
-        stripe_invoice_id=invoice_id,
+        stripe_invoice_id=event_data["id"],
         billing_attempt_id=attempt.id if attempt is not None else None,
     )
     recompute_school_access_sync(session, school)
     logger.info(
         "Granted net-terms access for an open renewal invoice",
-        stripe_invoice_id=invoice_id,
+        stripe_invoice_id=event_data["id"],
         stripe_subscription_id=subscription_id,
         grant_until=grant_until.isoformat(),
     )

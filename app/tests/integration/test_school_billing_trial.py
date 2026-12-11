@@ -7,6 +7,7 @@ months), is not counted as paying, and a school on invoice terms keeps access
 while its post-trial (or any renewal) invoice is within terms.
 """
 
+import calendar
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -156,7 +157,9 @@ async def test_checkout_during_free_access_trials_until_the_grant_ends(
     await create_school_checkout_session(school, session=async_session)
 
     params = mock_stripe.checkout.Session.create.call_args.kwargs
-    assert params["subscription_data"]["trial_end"] == int(grant_end.timestamp())
+    assert params["subscription_data"]["trial_end"] == calendar.timegm(
+        grant_end.utctimetuple()
+    )
     assert params["subscription_data"]["metadata"]["wriveted_school_id"] == str(
         school.wriveted_identifier
     )
@@ -236,7 +239,7 @@ async def test_invoice_billing_during_free_access_trials_without_net_terms_grant
     )
 
     params = mock_stripe.Subscription.create.call_args.kwargs
-    assert params["trial_end"] == int(grant_end.timestamp())
+    assert params["trial_end"] == calendar.timegm(grant_end.utctimetuple())
     assert params["collection_method"] == "send_invoice"
     assert params["invoice_settings"] == {
         "custom_fields": [{"name": "PO number", "value": "PO-777"}]
@@ -498,7 +501,13 @@ def test_voiding_the_renewal_invoice_retires_its_net_terms_grant(session, test_s
 
 @pytest.mark.parametrize(
     "case",
-    ["already_paid", "zero_amount", "charge_automatically", "never_paid"],
+    [
+        "already_paid",
+        "zero_amount",
+        "charge_automatically",
+        "never_paid",
+        "not_a_renewal",
+    ],
 )
 def test_finalized_invoice_without_a_renewal_gap_grants_nothing(
     case, session, test_school
@@ -523,6 +532,8 @@ def test_finalized_invoice_without_a_renewal_gap_grants_nothing(
     )
     if case == "charge_automatically":
         invoice["collection_method"] = "charge_automatically"
+    if case == "not_a_renewal":
+        invoice["billing_reason"] = "subscription_update"
 
     process_stripe_event(
         "invoice.finalized",
@@ -572,3 +583,93 @@ def test_delayed_finalized_event_does_not_revive_a_voided_renewal_invoice(
         is None
     )
     assert session.get(School, test_school.id).state == SchoolState.INACTIVE
+
+
+@pytest.mark.asyncio
+@patch("app.services.school_billing.stripe")
+async def test_replayed_checkout_repeats_the_trial_fixed_at_reservation(
+    mock_stripe, async_session, monkeypatch
+):
+    """A retry must send Stripe the same parameters, even if the grant changed."""
+    _configure_stripe(monkeypatch)
+    school, grant_end = await _invited_school(
+        async_session, grant_ends_in=timedelta(days=90)
+    )
+    _mock_checkout(mock_stripe)
+    school_pk, school_wid = school.id, school.wriveted_identifier
+    real_commit = async_session.commit
+    commits = 0
+
+    async def fail_final_commit_once():
+        nonlocal commits
+        commits += 1
+        if commits == 3:
+            await async_session.rollback()
+            raise RuntimeError("simulated commit failure")
+        await real_commit()
+
+    monkeypatch.setattr(async_session, "commit", fail_final_commit_once)
+    with pytest.raises(RuntimeError):
+        await create_school_checkout_session(
+            school, session=async_session, client_idempotency_key="trial-replay"
+        )
+    monkeypatch.setattr(async_session, "commit", real_commit)
+
+    grant = await async_session.get(Subscription, invite_grant_id(school_wid))
+    grant.is_active = False
+    await async_session.commit()
+    school = await async_session.get(School, school_pk)
+    await create_school_checkout_session(
+        school, session=async_session, client_idempotency_key="trial-replay"
+    )
+
+    first, replay = mock_stripe.checkout.Session.create.call_args_list
+    assert first.kwargs == replay.kwargs
+    assert replay.kwargs["subscription_data"]["trial_end"] == calendar.timegm(
+        grant_end.utctimetuple()
+    )
+
+
+@pytest.mark.asyncio
+@patch("app.services.school_billing.stripe")
+async def test_trial_invoice_paid_during_create_keeps_the_attempt_paid(
+    mock_stripe, async_session, monkeypatch
+):
+    """Stripe settles a trial's zero first invoice inside Subscription.create, so
+    its webhook can mark the attempt paid before the request records it."""
+    _configure_stripe(monkeypatch)
+    school, _ = await _invited_school(async_session, grant_ends_in=timedelta(days=90))
+    mock_stripe.Customer.create.return_value = Mock(id=f"cus_{uuid4().hex}")
+    subscription_id = f"sub_{uuid4().hex}"
+
+    def create_and_deliver_webhook(**kwargs):
+        attempt_id = kwargs["metadata"]["school_billing_attempt_id"]
+        from app.db.session import get_session_maker
+
+        with get_session_maker().begin() as other:
+            other.execute(
+                SchoolBillingAttempt.__table__.update()
+                .where(SchoolBillingAttempt.id == attempt_id)
+                .values(status=SchoolBillingAttemptStatus.PAID.name)
+            )
+        return stripe.Subscription.construct_from(
+            {
+                "id": subscription_id,
+                "object": "subscription",
+                "status": "trialing",
+                "latest_invoice": {"id": f"in_{uuid4().hex}"},
+            },
+            "sk_test",
+        )
+
+    mock_stripe.Subscription.create.side_effect = create_and_deliver_webhook
+
+    result = await create_school_invoice_subscription(
+        async_session, school, billing_email="bursar@school.example"
+    )
+
+    assert result.status == SchoolBillingAttemptStatus.PAID
+    attempt = await async_session.get(SchoolBillingAttempt, result.attempt_id)
+    await async_session.refresh(attempt)
+    assert attempt.status == SchoolBillingAttemptStatus.PAID
+    assert attempt.stripe_subscription_id == subscription_id

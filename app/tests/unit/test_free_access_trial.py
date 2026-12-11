@@ -55,13 +55,10 @@ def test_grant_under_48_hours_away_means_paying_now():
     assert free_access_trial_end([_grant(INVITE_GRANT_SOURCE, end)], NOW) == end
 
 
-def test_grant_beyond_stripe_longest_trial_means_no_trial():
-    assert (
-        free_access_trial_end(
-            [_grant(STAFF_COMP_GRANT_SOURCE, NOW + timedelta(days=731))], NOW
-        )
-        is None
-    )
+def test_grant_beyond_stripe_longest_trial_is_capped():
+    assert free_access_trial_end(
+        [_grant(STAFF_COMP_GRANT_SOURCE, NOW + timedelta(days=900))], NOW
+    ) == NOW + timedelta(days=730)
 
 
 def test_ignores_inactive_expired_and_billing_rows():
