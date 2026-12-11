@@ -12,8 +12,9 @@ access is resolved; this document adds who pays.
 - Payers manage their own card, invoices and cancellations without seeing the
   school's billing, and schools never see the payer's card.
 
-Out of scope: one subscription or invoice covering several schools, discounts
-for sponsoring several schools, sponsoring a school that is not yet on Huey
+Out of scope here: one invoice covering several schools and discounts for
+sponsoring several schools, which [sponsorship programmes](sponsorship-programmes.md)
+cover, sponsoring a school that is not yet on Huey
 (use an invitation, see [Invitations](#invitations)), and moving existing
 subscriptions between payers.
 
@@ -205,6 +206,8 @@ routes map them to 404, 403, 409 and 422, as the organisation workspace does.
   in that organisation is verified ownership, so it can be offered for the
   reviewed `organisation_subscriptions` association. It is not associated
   automatically.
+- Region-wide sponsorship with one invoice, staff approval and a funder
+  dashboard: [sponsorship programmes](sponsorship-programmes.md).
 - A "your sponsor cancelled" email to the school.
 - Adding a billing administrator by email reveals whether that email has a Huey
   Books account. Replace it with an emailed invitation.
