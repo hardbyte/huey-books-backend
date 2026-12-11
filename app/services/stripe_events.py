@@ -1612,6 +1612,13 @@ def _handle_contribution_checkout_completed(
         # sponsor's invoices comes next, possibly for another school.
         outcome = "sponsored"
         crediting = "sponsored_support"
+    elif active_stripe_subscription is not None and _customer_funds_other_schools(
+        session, active_stripe_subscription
+    ):
+        # This school also sponsors others from the same customer, whose
+        # balance would pay whichever of its invoices comes next.
+        outcome = "supported"
+        crediting = "shared_customer_support"
     elif active_stripe_subscription is not None:
         stripe_customer_id = active_stripe_subscription.stripe_customer_id
         # A transient credit failure re-raises here (rolling back the claim); a
@@ -1932,6 +1939,23 @@ def _apply_customer_balance_credit(
         currency=currency,
     )
     return True
+
+
+def _customer_funds_other_schools(session, subscription: Subscription) -> bool:
+    if not subscription.stripe_customer_id:
+        return False
+    return (
+        session.execute(
+            select(Subscription.id)
+            .where(
+                Subscription.stripe_customer_id == subscription.stripe_customer_id,
+                Subscription.school_id != subscription.school_id,
+                Subscription.is_active.is_(True),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
 
 
 def _sponsor_of(session, subscription: Subscription) -> BillingAccount | None:

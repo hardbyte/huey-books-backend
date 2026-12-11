@@ -76,13 +76,16 @@ async def get_billing_account(account_id: UUID, session: DBSessionDep, actor: Ac
 async def update_billing_account(
     account_id: UUID, body: BillingAccountPatch, session: DBSessionDep, actor: Actor
 ):
-    return await billing_accounts.update_account(
-        session,
-        actor,
-        account_id,
-        display_name=body.display_name,
-        billing_email=body.billing_email,
-    )
+    try:
+        return await billing_accounts.update_account(
+            session,
+            actor,
+            account_id,
+            display_name=body.display_name,
+            billing_email=body.billing_email,
+        )
+    except billing_accounts.BillingProviderError as error:
+        raise _provider_unavailable(error) from error
 
 
 @router.get(

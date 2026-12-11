@@ -229,6 +229,30 @@ async def update_account(
         account.display_name = display_name.strip()[:200]
     if billing_email is not None:
         account.billing_email = billing_email
+    if account.stripe_customer_id and (
+        display_name is not None or billing_email is not None
+    ):
+        # Stripe sends invoices and reminders from the customer record, so a
+        # change only applies once it reaches Stripe.
+        stripe.api_key = get_settings().STRIPE_SECRET_KEY
+        try:
+            await asyncio.to_thread(
+                stripe.Customer.modify,
+                account.stripe_customer_id,
+                **({"name": account.display_name} if display_name is not None else {}),
+                **({"email": billing_email} if billing_email is not None else {}),
+            )
+        except Exception as error:
+            failed_account_id = str(account.id)
+            await session.rollback()
+            logger.error(
+                "Failed to update billing account customer",
+                billing_account_id=failed_account_id,
+                error=str(error),
+            )
+            raise BillingProviderError(
+                "Could not update your billing details. Please try again."
+            ) from error
     await session.commit()
     return account
 

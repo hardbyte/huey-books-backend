@@ -177,6 +177,10 @@ routes map them to 404, 403, 409 and 422, as the organisation workspace does.
   the payer's invoices comes next, possibly another school's, and a negative
   invoice item larger than the renewal spills into that same balance. The
   thank-you email says the school's subscription is already paid by a sponsor.
+  The same applies to a school that pays for itself and sponsors another
+  school from the same customer.
+- **Changing an account's name or billing email** updates its Stripe customer
+  first, because Stripe sends invoices and reminders from the customer.
 - **School resolution on legacy Stripe event paths** looks up the local
   subscription by Stripe subscription ID before any metadata. Customer metadata
   names the payer's own school, so for a sponsored subscription it would
@@ -249,7 +253,9 @@ routes map them to 404, 403, 409 and 422, as the organisation workspace does.
   unaccepted and expired offers;
 - explicit billing admins and the last-admin guard;
 - a school ending an unpaid sponsorship;
-- a contribution to a sponsored school recorded as support, leaving the
+- billing detail changes reaching the Stripe customer, and failing whole;
+- a contribution to a sponsored school, or to a school sponsoring another from
+  the same customer, recorded as support, leaving the
   sponsor's billing alone;
 - the renewal reminder going to the sponsor.
 

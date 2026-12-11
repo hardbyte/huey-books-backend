@@ -8,7 +8,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import stripe
@@ -610,6 +610,40 @@ async def test_billing_admins_are_explicit(async_client, session, world):
 
 
 @pytest.mark.asyncio
+@patch("app.services.billing_accounts.stripe")
+async def test_billing_details_reach_the_stripe_customer(
+    mock_stripe, async_client, session, world
+):
+    w = world
+    created = await _person_account(async_client, w, w.parent)
+    account = session.get(BillingAccount, UUID(created["id"]))
+    account.stripe_customer_id = "cus_parent_details"
+    session.commit()
+
+    updated = await async_client.patch(
+        f"/v1/billing-accounts/{created['id']}",
+        headers=w.headers(w.parent),
+        json={"billing_email": "accounts@example.com"},
+    )
+    assert updated.status_code == 200, updated.text
+    mock_stripe.Customer.modify.assert_called_once_with(
+        "cus_parent_details", email="accounts@example.com"
+    )
+
+    mock_stripe.Customer.modify.side_effect = RuntimeError("stripe down")
+    failed = await async_client.patch(
+        f"/v1/billing-accounts/{created['id']}",
+        headers=w.headers(w.parent),
+        json={"billing_email": "other@example.com"},
+    )
+    assert failed.status_code == 503
+    session.expire_all()
+    assert session.get(BillingAccount, account.id).billing_email == (
+        "accounts@example.com"
+    )
+
+
+@pytest.mark.asyncio
 async def test_school_ends_an_unpaid_sponsorship(async_client, session, world):
     w = world
     account = await _person_account(async_client, w, w.parent)
@@ -676,6 +710,67 @@ def test_contribution_to_sponsored_school_leaves_sponsor_billing_alone(
     mock_customer.create_balance_transaction.assert_not_called()
     receipt = session.get(StripeContributionReceipt, checkout_id)
     assert receipt.crediting == "sponsored_support"
+    session.execute(
+        delete(StripeContributionReceipt).where(
+            StripeContributionReceipt.checkout_session_id == checkout_id
+        )
+    )
+    session.commit()
+
+
+@patch("app.services.stripe_events.StripeCustomer")
+def test_contribution_to_a_sponsoring_school_is_not_credited_to_shared_customer(
+    mock_customer, session, world
+):
+    w = world
+    account = BillingAccount(
+        owner_kind="school",
+        school_id=w.payer_school.wriveted_identifier,
+        display_name=w.payer_school.name,
+        stripe_customer_id="cus_shared_school",
+    )
+    session.add(account)
+    session.flush()
+    for subscription_id, school in (
+        ("sub_shared_own", w.payer_school),
+        ("sub_shared_sponsored", w.school),
+    ):
+        session.add(
+            Subscription(
+                id=subscription_id,
+                school_id=school.wriveted_identifier,
+                type=SubscriptionType.SCHOOL,
+                stripe_customer_id="cus_shared_school",
+                billing_account_id=account.id,
+                product_id=PRICE_ID,
+                is_active=True,
+                paid_at=datetime.utcnow(),
+                expiration=datetime.utcnow() + timedelta(days=300),
+            )
+        )
+    session.commit()
+
+    checkout_id = f"cs_contrib_{uuid4().hex}"
+    _handle_contribution_checkout_completed(
+        session,
+        session.get(School, w.payer_school.id),
+        {
+            "id": checkout_id,
+            "object": "checkout.session",
+            "metadata": {"kind": "school_contribution"},
+            "client_reference_id": str(w.payer_school.wriveted_identifier),
+            "payment_status": "paid",
+            "amount_total": 2500,
+            "currency": "aud",
+            "customer_details": {"email": "donor@example.com"},
+        },
+    )
+    session.commit()
+
+    # The shared balance would pay the sponsored school's next invoice too.
+    mock_customer.create_balance_transaction.assert_not_called()
+    receipt = session.get(StripeContributionReceipt, checkout_id)
+    assert receipt.crediting == "shared_customer_support"
     session.execute(
         delete(StripeContributionReceipt).where(
             StripeContributionReceipt.checkout_session_id == checkout_id
