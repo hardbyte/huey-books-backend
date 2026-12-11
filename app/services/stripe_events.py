@@ -5,7 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 import stripe
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from stripe import Customer as StripeCustomer
 from stripe import Price as StripePrice
@@ -1664,7 +1664,21 @@ def _apply_or_extend_contribution_grant(
         raise ValueError("School disappeared while applying contribution grant")
 
     entitlement = current_entitlement_sync(session, school)
-    if school.state == SchoolState.ACTIVE and not entitlement.active:
+    # An expired row still marked active is access the lapse sweep has yet to
+    # retire, so the school is not open access and needs the grant.
+    awaiting_lapse = session.execute(
+        select(
+            exists().where(
+                Subscription.school_id == school.wriveted_identifier,
+                Subscription.is_active.is_(True),
+            )
+        )
+    ).scalar()
+    if (
+        school.state == SchoolState.ACTIVE
+        and not entitlement.active
+        and not awaiting_lapse
+    ):
         logger.info(
             "Contribution supports an open-access school; access unchanged",
             school=school.name,

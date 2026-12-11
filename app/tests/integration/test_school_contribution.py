@@ -232,6 +232,39 @@ def test_contribution_to_open_access_school_leaves_access_unchanged(
 
 
 @patch("app.services.stripe_events.StripeCustomer")
+def test_contribution_after_a_grant_expires_renews_access(
+    mock_cust, session, test_school
+):
+    # Still ACTIVE because the lapse sweep hasn't retired the expired grant yet.
+    _make_open_access(session, test_school)
+    session.merge(Product(id="comp_school_invite", name="School invite (comped)"))
+    session.add(
+        Subscription(
+            id=f"comp_invite_{test_school.wriveted_identifier}",
+            school_id=test_school.wriveted_identifier,
+            type=SubscriptionType.SCHOOL,
+            stripe_customer_id="",
+            is_active=True,
+            expiration=datetime.utcnow() - timedelta(days=1),
+            product_id="comp_school_invite",
+            info={"source": "invite_grant"},
+        )
+    )
+    session.commit()
+
+    _handle_contribution_checkout_completed(
+        session,
+        _fresh_school(session, test_school),
+        _contribution_event(test_school, "cs_expired", amount_total=2500),
+    )
+    session.commit()
+
+    grant = subscription_repository.get_by_id(session, _grant_id(test_school))
+    assert grant is not None
+    assert grant.expiration > datetime.utcnow() + timedelta(days=29)
+
+
+@patch("app.services.stripe_events.StripeCustomer")
 def test_contribution_during_a_free_grant_adds_after_it(
     mock_cust, session, test_school
 ):
