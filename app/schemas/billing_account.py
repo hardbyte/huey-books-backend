@@ -45,6 +45,19 @@ class BillingAccountMemberIn(BaseModel):
     email: EmailStr
 
 
+class BillingAccountInvitationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class BillingAccountInvitationAcceptIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
 class SponsorshipOfferIn(BaseModel):
     """A school to pay for, or a purpose for Huey Books to place it against."""
 

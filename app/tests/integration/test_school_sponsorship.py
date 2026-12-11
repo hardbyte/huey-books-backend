@@ -18,6 +18,7 @@ from app import crud
 from app.api.dependencies.security import create_user_access_token
 from app.models.billing_account import (
     BillingAccount,
+    BillingAccountInvitation,
     BillingAccountMember,
     SchoolSponsorship,
 )
@@ -138,6 +139,11 @@ def world(session):
         delete(SchoolSponsorship).where(
             SchoolSponsorship.school_id.in_(school_ids)
             | SchoolSponsorship.billing_account_id.in_(accounts)
+        )
+    )
+    session.execute(
+        delete(BillingAccountInvitation).where(
+            BillingAccountInvitation.billing_account_id.in_(accounts)
         )
     )
     session.execute(
@@ -573,12 +579,69 @@ async def test_offer_rules_and_authority(async_client, session, world):
 async def test_billing_admins_are_explicit(async_client, session, world):
     w = world
     account = await _person_account(async_client, w, w.parent)
+    # Inviting an unknown email looks the same as inviting a known one.
+    unknown = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/members",
+        headers=w.headers(w.parent),
+        json={"email": "nobody-here@example.com"},
+    )
+    assert unknown.status_code == 202, unknown.text
+    first = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/members",
+        headers=w.headers(w.parent),
+        json={"email": w.stranger.email.upper()},
+    )
     added = await async_client.post(
         f"/v1/billing-accounts/{account['id']}/members",
         headers=w.headers(w.parent),
         json={"email": w.stranger.email},
     )
-    assert added.status_code == 204, added.text
+    assert first.status_code == added.status_code == 202, added.text
+    assert set(unknown.json()) == set(added.json())
+    pending = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}/invitations",
+        headers=w.headers(w.parent),
+    )
+    assert sorted(row["email"] for row in pending.json()) == sorted(
+        ["nobody-here@example.com", w.stranger.email.lower()]
+    )
+    links = [
+        email["html_content"].split("accept-invitation?token=")[1].split('"')[0]
+        for email in _emails_with_subject(session, "Help manage Parents of the school")
+        if w.stranger.email.lower() in email["to_emails"]
+    ]
+    assert len(links) == 2
+    stale, token = links
+    # Resending replaces the earlier link; the stranger is not an admin yet.
+    refused = await async_client.post(
+        "/v1/billing-account-invitations/accept",
+        headers=w.headers(w.stranger),
+        json={"token": stale},
+    )
+    assert refused.status_code == 404
+    not_yet = await async_client.get(
+        f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
+    )
+    assert not_yet.status_code == 404
+    accepted = await async_client.post(
+        "/v1/billing-account-invitations/accept",
+        headers=w.headers(w.stranger),
+        json={"token": token},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["id"] == account["id"]
+    reused = await async_client.post(
+        "/v1/billing-account-invitations/accept",
+        headers=w.headers(w.payer_school_admin),
+        json={"token": token},
+    )
+    assert reused.status_code == 404
+    unknown_id = unknown.json()["id"]
+    revoked = await async_client.delete(
+        f"/v1/billing-accounts/{account['id']}/invitations/{unknown_id}",
+        headers=w.headers(w.parent),
+    )
+    assert revoked.status_code == 204
     shared = await async_client.get(
         f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
     )

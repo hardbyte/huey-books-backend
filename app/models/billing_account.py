@@ -208,3 +208,54 @@ class SchoolSponsorship(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BillingAccountInvitation(Base):
+    """An emailed, single-use invitation to become a billing administrator.
+
+    Only a hash of the token is stored. The link is the credential, so adding
+    an administrator never reveals whether an email has a Huey Books account.
+    """
+
+    __tablename__ = "billing_account_invitations"  # type: ignore[assignment]
+    __table_args__ = (
+        Index(
+            "uq_billing_account_invitation_pending_email",
+            "billing_account_id",
+            "email",
+            unique=True,
+            postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=func.uuidv7())
+    billing_account_id: Mapped[UUID] = mapped_column(
+        ForeignKey(
+            "billing_accounts.id",
+            name="fk_billing_account_invitation_account",
+            ondelete="CASCADE",
+        ),
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(320))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "users.id",
+            name="fk_billing_account_invitation_invited_by",
+            ondelete="SET NULL",
+        )
+    )
+    accepted_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey(
+            "users.id",
+            name="fk_billing_account_invitation_accepted_by",
+            ondelete="SET NULL",
+        )
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.billing_account import (
     OPEN_SPONSORSHIP_STATUSES,
     BillingAccount,
+    BillingAccountInvitation,
     BillingAccountMember,
     BillingAccountOwnerKind,
     SchoolSponsorship,
@@ -185,12 +186,48 @@ class BillingAccountRepository:
             )
         ).scalar_one()
 
-    async def find_user_by_email(
-        self, session: AsyncSession, email: str
-    ) -> User | None:
+    async def pending_invitations(
+        self, session: AsyncSession, account_id: UUID, now
+    ) -> list[BillingAccountInvitation]:
+        return list(
+            (
+                await session.execute(
+                    select(BillingAccountInvitation)
+                    .where(
+                        BillingAccountInvitation.billing_account_id == account_id,
+                        BillingAccountInvitation.accepted_at.is_(None),
+                        BillingAccountInvitation.revoked_at.is_(None),
+                        BillingAccountInvitation.expires_at > now,
+                    )
+                    .order_by(BillingAccountInvitation.created_at)
+                )
+            ).scalars()
+        )
+
+    async def open_invitation_for_email(
+        self, session: AsyncSession, account_id: UUID, email: str
+    ) -> BillingAccountInvitation | None:
         return (
             await session.execute(
-                select(User).where(func.lower(User.email) == email.strip().lower())
+                select(BillingAccountInvitation)
+                .where(
+                    BillingAccountInvitation.billing_account_id == account_id,
+                    BillingAccountInvitation.email == email,
+                    BillingAccountInvitation.accepted_at.is_(None),
+                    BillingAccountInvitation.revoked_at.is_(None),
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+
+    async def invitation_by_token_hash(
+        self, session: AsyncSession, token_hash: str
+    ) -> BillingAccountInvitation | None:
+        return (
+            await session.execute(
+                select(BillingAccountInvitation)
+                .where(BillingAccountInvitation.token_hash == token_hash)
+                .with_for_update()
             )
         ).scalar_one_or_none()
 

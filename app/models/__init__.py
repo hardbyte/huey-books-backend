@@ -39,6 +39,7 @@ from .labelset_reading_ability_association import LabelSetReadingAbility
 from .library import EducationUnit, EducationUnitLibrary, Library
 from .billing_account import (
     BillingAccount,
+    BillingAccountInvitation,
     BillingAccountMember,
     BillingAccountOwnerKind,
     SchoolSponsorship,

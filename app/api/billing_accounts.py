@@ -16,6 +16,8 @@ from app.models.billing_account import SchoolSponsorshipStatus
 from app.models.user import User
 from app.schemas.billing_account import (
     BillingAccountCreateIn,
+    BillingAccountInvitationAcceptIn,
+    BillingAccountInvitationOut,
     BillingAccountMemberIn,
     BillingAccountMemberOut,
     BillingAccountOut,
@@ -112,13 +114,47 @@ async def list_billing_account_members(
 
 
 @router.post(
-    "/billing-accounts/{account_id}/members", status_code=status.HTTP_204_NO_CONTENT
+    "/billing-accounts/{account_id}/members",
+    response_model=BillingAccountInvitationOut,
+    status_code=status.HTTP_202_ACCEPTED,
 )
-async def add_billing_account_member(
+async def invite_billing_account_member(
     account_id: UUID, body: BillingAccountMemberIn, session: DBSessionDep, actor: Actor
 ):
-    await billing_accounts.add_member(session, actor, account_id, str(body.email))
+    """Email an invitation; the invitee becomes an admin when they accept it."""
+    invitation = await billing_accounts.invite_member(
+        session, actor, account_id, str(body.email)
+    )
+    await trigger_email_delivery_async()
+    return invitation
+
+
+@router.get(
+    "/billing-accounts/{account_id}/invitations",
+    response_model=list[BillingAccountInvitationOut],
+)
+async def list_billing_account_invitations(
+    account_id: UUID, session: DBSessionDep, actor: Actor
+):
+    return await billing_accounts.list_invitations(session, actor, account_id)
+
+
+@router.delete(
+    "/billing-accounts/{account_id}/invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_billing_account_invitation(
+    account_id: UUID, invitation_id: UUID, session: DBSessionDep, actor: Actor
+):
+    await billing_accounts.revoke_invitation(session, actor, account_id, invitation_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/billing-account-invitations/accept", response_model=BillingAccountOut)
+async def accept_billing_account_invitation(
+    body: BillingAccountInvitationAcceptIn, session: DBSessionDep, actor: Actor
+):
+    return await billing_accounts.accept_invitation(session, actor, body.token)
 
 
 @router.delete(

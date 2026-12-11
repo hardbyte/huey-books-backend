@@ -327,6 +327,24 @@ def render_sponsorship_declined_after_payment_html(
     )
 
 
+def render_billing_admin_invitation_html(
+    account_name: str, inviter_name: Optional[str], accept_url: str
+) -> str:
+    """Invites someone to help manage a billing account."""
+    who = escape(inviter_name) if inviter_name else "Someone"
+    return _shell(
+        f"<h2>Help manage {escape(account_name)}</h2>"
+        "<p>Hi there,</p>"
+        f"<p>{who} has invited you to help manage {escape(account_name)}'s "
+        "billing on Huey Books: paying for schools, invoices and the card on "
+        "file. It gives no access to any school's students or catalogue.</p>"
+        f"{_button(accept_url, 'Accept the invitation')}"
+        "<p>The link works once and expires in 14 days. If you weren't "
+        "expecting this, ignore this email.</p>"
+        "<p>Happy reading,<br>The Huey Books team</p>"
+    )
+
+
 def render_sponsor_purpose_funded_html(sponsor_name: str, purpose: str) -> str:
     """Sent to a sponsor, and to staff, when a sponsorship for a purpose is paid."""
     return _shell(

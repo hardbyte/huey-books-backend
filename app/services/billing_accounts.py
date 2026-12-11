@@ -8,6 +8,9 @@ beyond creating the organisation's account once.
 """
 
 import asyncio
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import stripe
@@ -18,6 +21,7 @@ from structlog import get_logger
 from app.config import get_settings
 from app.models.billing_account import (
     BillingAccount,
+    BillingAccountInvitation,
     BillingAccountMember,
     BillingAccountOwnerKind,
 )
@@ -25,7 +29,9 @@ from app.models.organisation import Organisation
 from app.models.school import School
 from app.models.user import User, UserAccountType
 from app.repositories.billing_account_repository import billing_account_repository
+from app.services.email_notification import EmailType, send_email_reliable
 from app.services.organisation_workspace import is_platform_staff, manages_organisation
+from app.services.school_emails import render_billing_admin_invitation_html
 from app.services.workspace_errors import (
     WorkspaceConflict,
     WorkspaceForbidden,
@@ -36,6 +42,8 @@ from app.services.workspace_errors import (
 logger = get_logger()
 
 ACCOUNT_NOT_FOUND = "Billing account not found"
+INVITATION_INVALID = "This invitation has expired or was already used"
+INVITATION_VALID_FOR = timedelta(days=14)
 
 
 class BillingProviderError(Exception):
@@ -264,23 +272,127 @@ async def list_members(
     return await billing_account_repository.list_members(session, account.id)
 
 
-async def add_member(
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def invite_member(
     session: AsyncSession, actor: User, account_id: UUID, email: str
-) -> None:
+) -> BillingAccountInvitation:
+    """Email a single-use link that makes whoever signs in with it an admin.
+
+    The response is the same whether or not the email has an account, so the
+    form cannot be used to find out who uses Huey Books.
+    """
     account = await resolve_account(session, actor, account_id)
     if account.owner_kind == BillingAccountOwnerKind.SCHOOL:
         raise WorkspaceInvalid(
             "A school account is managed by the school's administrators"
         )
-    user = await billing_account_repository.find_user_by_email(session, email)
-    if user is None or not user.is_active or user.type == UserAccountType.STUDENT:
-        raise WorkspaceNotFound(
-            "No Huey Books account uses that email; ask them to sign in first"
-        )
-    await billing_account_repository.add_member(
-        session, account.id, user.id, granted_by=actor.id
+    email = email.strip().lower()
+    now = datetime.now(timezone.utc)
+    await billing_account_repository.get(session, account.id, for_update=True)
+    existing = await billing_account_repository.open_invitation_for_email(
+        session, account.id, email
+    )
+    if existing is not None:
+        # Resending replaces the old link, so only the newest email works.
+        existing.revoked_at = now
+        await session.flush()
+    token = secrets.token_urlsafe(32)
+    invitation = BillingAccountInvitation(
+        billing_account_id=account.id,
+        email=email,
+        token_hash=_token_hash(token),
+        invited_by=actor.id,
+        expires_at=now + INVITATION_VALID_FOR,
+    )
+    session.add(invitation)
+    await session.flush()
+    settings = get_settings()
+    accept_url = (
+        f"{settings.SCHOOL_ADMIN_URL.rstrip('/')}/billing-accounts/accept-invitation"
+        f"?token={token}"
+    )
+    await send_email_reliable(
+        db=session,
+        email_data={
+            "from_email": settings.BROADCAST_FROM_EMAIL,
+            "from_name": "Huey Books",
+            "to_emails": [email],
+            "subject": f"Help manage {account.display_name} on Huey Books",
+            "html_content": render_billing_admin_invitation_html(
+                account.display_name, actor.name, accept_url
+            ),
+        },
+        email_type=EmailType.TRANSACTIONAL,
     )
     await session.commit()
+    return invitation
+
+
+async def list_invitations(
+    session: AsyncSession, actor: User, account_id: UUID
+) -> list[BillingAccountInvitation]:
+    account = await resolve_account(session, actor, account_id)
+    return await billing_account_repository.pending_invitations(
+        session, account.id, datetime.now(timezone.utc)
+    )
+
+
+async def revoke_invitation(
+    session: AsyncSession, actor: User, account_id: UUID, invitation_id: UUID
+) -> None:
+    account = await resolve_account(session, actor, account_id)
+    invitation = await session.get(
+        BillingAccountInvitation, invitation_id, with_for_update=True
+    )
+    if (
+        invitation is None
+        or invitation.billing_account_id != account.id
+        or invitation.accepted_at is not None
+    ):
+        raise WorkspaceNotFound("Invitation not found")
+    invitation.revoked_at = invitation.revoked_at or datetime.now(timezone.utc)
+    await session.commit()
+
+
+async def accept_invitation(
+    session: AsyncSession, actor: User, token: str
+) -> BillingAccount:
+    """The signed-in user who holds the link becomes a billing administrator."""
+    if not actor.is_active or actor.type == UserAccountType.STUDENT:
+        raise WorkspaceNotFound(INVITATION_INVALID)
+    invitation = await billing_account_repository.invitation_by_token_hash(
+        session, _token_hash(token)
+    )
+    now = datetime.now(timezone.utc)
+    if (
+        invitation is None
+        or invitation.revoked_at is not None
+        or invitation.expires_at <= now
+        or (invitation.accepted_at is not None and invitation.accepted_by != actor.id)
+    ):
+        raise WorkspaceNotFound(INVITATION_INVALID)
+    if invitation.accepted_at is None:
+        await billing_account_repository.add_member(
+            session,
+            invitation.billing_account_id,
+            actor.id,
+            granted_by=invitation.invited_by,
+        )
+        invitation.accepted_at = now
+        invitation.accepted_by = actor.id
+    account = await billing_account_repository.get(
+        session, invitation.billing_account_id
+    )
+    await session.commit()
+    logger.info(
+        "Billing administrator invitation accepted",
+        billing_account_id=str(account.id),
+        invitation_id=str(invitation.id),
+    )
+    return account
 
 
 async def remove_member(
