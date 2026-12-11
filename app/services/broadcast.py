@@ -65,7 +65,7 @@ def unsubscribe_url(user_id) -> str:
     return f"{base}/v1/email/unsubscribe?token={make_unsubscribe_token(user_id)}"
 
 
-def _unsubscribe_headers(user_id) -> dict[str, str]:
+def unsubscribe_headers(user_id) -> dict[str, str]:
     """RFC 8058 one-click unsubscribe headers for better deliverability.
 
     The List-Unsubscribe URL accepts a POST (One-Click), so mail clients can
@@ -245,7 +245,7 @@ def send_broadcast(
             subject=subject,
             html=html,
             user_id=user_id,
-            headers=_unsubscribe_headers(user_id),
+            headers=unsubscribe_headers(user_id),
         )
 
     logger.info(
