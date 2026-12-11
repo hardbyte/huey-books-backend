@@ -958,3 +958,27 @@ async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
         json={"school_id": str(w.payer_school.wriveted_identifier)},
     )
     assert again.status_code == 409
+
+    # Staff can list sponsored schools and see who pays; others cannot filter.
+    found = await async_client.get(
+        "/v1/schools",
+        headers=staff,
+        params={"q": w.school.name, "sponsored": "true"},
+    )
+    assert found.status_code == 200, found.text
+    rows = {row["wriveted_identifier"]: row for row in found.json()}
+    assert rows[str(w.school.wriveted_identifier)]["sponsor_name"] == (
+        "Parents of the school"
+    )
+    unsponsored = await async_client.get(
+        "/v1/schools",
+        headers=staff,
+        params={"q": w.payer_school.name, "sponsored": "true"},
+    )
+    assert str(w.payer_school.wriveted_identifier) not in {
+        row["wriveted_identifier"] for row in unsponsored.json()
+    }
+    public = await async_client.get(
+        "/v1/schools", headers=w.headers(w.parent), params={"q": w.school.name}
+    )
+    assert all(row.get("sponsor_name") is None for row in public.json())

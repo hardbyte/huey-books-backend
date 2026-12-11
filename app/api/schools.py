@@ -28,6 +28,7 @@ from app.db.session import get_session
 from app.models import Educator, School, SchoolAdmin, ServiceAccount
 from app.models.user import User
 from app.permissions import Permission
+from app.repositories.billing_account_repository import school_sponsorship_repository
 from app.repositories.event_repository import event_repository
 from app.repositories.school_repository import school_repository
 from app.schemas.school import (
@@ -170,6 +171,10 @@ async def get_schools(
         None,
         description="Official identifier for the school - Country specific and usually government issued",
     ),
+    sponsored: Optional[bool] = Query(
+        None,
+        description="Admins only: schools that do or don't have an accepted sponsor.",
+    ),
     pagination: PaginatedQueryParams = Depends(),
     principals: List = Depends(get_active_principals),
 ):
@@ -204,6 +209,7 @@ async def get_schools(
             has_active_subscription if has_details_permission else None
         ),
         official_identifier=official_identifier,
+        sponsored=sponsored if has_details_permission else None,
         skip=pagination.skip,
         limit=pagination.limit,
     )
@@ -211,6 +217,12 @@ async def get_schools(
     logger.debug(f"Returning {len(schools)} schools")
 
     results = [SchoolSelectorOption.model_validate(school) for school in schools]
+    if has_details_permission and results:
+        sponsors = await school_sponsorship_repository.accepted_sponsor_names(
+            session, [school.wriveted_identifier for school in results]
+        )
+        for school in results:
+            school.sponsor_name = sponsors.get(school.wriveted_identifier)
     if not has_details_permission:
         for school in results:
             school.state = None

@@ -275,6 +275,22 @@ class SchoolSponsorshipRepository:
             )
         ).scalar_one_or_none()
 
+    async def accepted_sponsor_names(
+        self, session: AsyncSession, school_uuids: list[UUID]
+    ) -> dict[UUID, str]:
+        rows = await session.execute(
+            select(SchoolSponsorship.school_id, BillingAccount.display_name)
+            .join(
+                BillingAccount,
+                BillingAccount.id == SchoolSponsorship.billing_account_id,
+            )
+            .where(
+                SchoolSponsorship.school_id.in_(school_uuids),
+                SchoolSponsorship.status == SchoolSponsorshipStatus.ACCEPTED,
+            )
+        )
+        return {school_id: name for school_id, name in rows.all()}
+
     async def get_accepted_for_school(
         self, session: AsyncSession, school_uuid: UUID
     ) -> SchoolSponsorship | None:
