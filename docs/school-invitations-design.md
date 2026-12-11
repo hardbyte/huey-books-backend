@@ -7,7 +7,8 @@ not qualify an organisation for paid multi-library management.
 
 The invitation eligibility gate is still legacy: `_has_paying_subscription` in
 `app/services/school_invitations.py` checks an active subscription with a nonempty
-Stripe customer ID, without checking payment evidence or expiry. It must not be
+Stripe customer ID that is not in a Stripe trial, without checking payment
+evidence or expiry. It must not be
 reused as a paid-entitlement check. Aligning that gate with the billing contract
 requires a separately tested behaviour change; this document does not implement it.
 
@@ -137,9 +138,52 @@ but only the first accept grants).
 
 ## Edge cases
 - New vs reference invited school resolved on accept (mirror onboarding).
-- Invited school later pays → real subscription coexists with the comp; fine.
+- Invited school subscribes during its free months → the paid year starts when
+  the free months end. See "Paying after an invite" below.
 - Inviter lapses after sending → invite still honoured (valid when sent).
 - Grant stacking: an invited school can't get a second invite-grant.
+
+## Paying after an invite
+
+An invited school that starts card checkout or invoice billing before its free
+access ends keeps the rest of that time free. The Stripe subscription is created
+with `trial_end` set to the end of the school's latest live invite, staff or
+contribution grant (`free_access_trial_end` in `school_billing_status.py`), so
+the first charge, and the start of the paid year, falls when the grant ends.
+`billing-status` shows the date as `offer.trial_ends_at` so the admin UI can say
+when the card will be charged or the invoice issued.
+
+- **48-hour edge.** Stripe Checkout rejects a `trial_end` under 48 hours away. A
+  grant ending sooner than 48 hours and 15 minutes from now gets no trial: the
+  school pays now and the grant is retired as before. A grant beyond Stripe's
+  730-day maximum gets a 730-day trial.
+- **Fixed per attempt.** The trial end is stored on the billing attempt when it
+  is reserved, so a retried Stripe request repeats it exactly even if the grant
+  changed in between.
+- **During the trial** the checkout completes with `no_payment_required` (card
+  saved, nothing charged) and the subscription row is `trialing`. The free grant
+  is kept: cancelling during the trial must not end the free months early. Both
+  rows end at the same time. A trialing subscription is not counted as paying
+  (the admin "has active subscription" filter and the invite gate exclude it).
+- **When the trial ends**, Stripe charges the card. `invoice.paid` with a
+  non-trialing subscription retires the grants and moves the paid-through date
+  to a year later. A failed charge lapses access like any failed renewal.
+- **Invoice billing.** The first invoice of a trial is for nothing and Stripe
+  marks it paid, so no `invoice_pending` grant is made and no hosted invoice URL
+  is returned. A purchase order goes on the subscription's
+  `invoice_settings.custom_fields`, which Stripe copies to every invoice the
+  subscription issues (including renewals, until staff change it). When the
+  trial ends, Stripe issues the real invoice and `invoice.finalized` gives the
+  school an `invoice_pending` grant until the due date plus
+  `INVOICE_PENDING_GRACE_DAYS`. The same rule now covers every send-invoice
+  renewal, which previously lapsed on the day its invoice was issued. Only
+  `subscription_cycle` invoices that Stripe still reports as open qualify, so a
+  proration or final invoice, or one already voided, grants nothing.
+
+Stripe finalizes a renewal invoice about an hour after the period ends. The
+lapse sweep runs every six hours, so a sweep in that hour can briefly mark the
+school inactive until `invoice.finalized` (invoice terms) or `invoice.paid`
+(card) arrives. Card renewals already have this window.
 
 ## Test plan
 - Unit: `grant_school_access` (create/extend/source); invite validations (paying,

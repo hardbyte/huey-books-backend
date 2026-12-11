@@ -391,14 +391,16 @@ class SchoolRepositoryImpl(SchoolRepository):
             )
         if has_active_subscription is not None:
             # "has active subscription" means paying: an active subscription
-            # backed by a real Stripe customer. Comped contribution grants
-            # (empty stripe_customer_id) are excluded. An EXISTS subquery (not a
+            # backed by a real Stripe customer. Comped grants (empty
+            # stripe_customer_id) and trials that have not charged yet are
+            # excluded. An EXISTS subquery (not a
             # join) avoids duplicate School rows when a school has more than one
             # subscription row.
             paying_subscription = exists().where(
                 Subscription.school_id == School.wriveted_identifier,
                 Subscription.is_active.is_(True),
                 Subscription.stripe_customer_id != "",
+                Subscription.stripe_status.is_distinct_from("trialing"),
             )
             school_query = school_query.where(
                 paying_subscription if has_active_subscription else ~paying_subscription

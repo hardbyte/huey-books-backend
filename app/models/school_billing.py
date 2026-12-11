@@ -91,6 +91,9 @@ class SchoolBillingAttempt(Base):
     )
     invoice_days_until_due: Mapped[int | None] = mapped_column(Integer, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Fixed when the attempt is reserved, so a replayed Stripe create request
+    # repeats the original trial exactly. NULL means charge immediately.
+    trial_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_stripe_event_created_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True
     )

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,7 @@ from app.schemas.school_billing import (
 from app.services.school_access import (
     COMP_GRANT_SOURCES,
     INVOICE_PENDING_GRANT_SOURCE,
+    NON_BLOCKING_COMP_SOURCES,
     subscription_blocks_new_billing,
 )
 from app.services.stripe_price_cache import (
@@ -37,6 +38,53 @@ LEGACY_ENTITLEMENT_SOURCE = "legacy_subscription"
 INVOICE_PREPARATION_FAILURE_MESSAGE = (
     "Stripe could not finish preparing this invoice; our team has been notified"
 )
+# Stripe Checkout rejects a trial_end less than 48 hours away. The margin covers
+# the gap between computing the date here and Stripe receiving the request.
+MIN_TRIAL_LEAD = timedelta(hours=48, minutes=15)
+# Stripe's longest allowed trial.
+MAX_TRIAL_LENGTH = timedelta(days=730)
+
+
+def free_access_trial_end(
+    subscriptions: list[Subscription], now: datetime
+) -> datetime | None:
+    """When a subscription started now should first charge, if not immediately.
+
+    A school still inside free access (an invite, staff or contribution grant)
+    that subscribes keeps that time free: the Stripe subscription starts with a
+    trial ending when the grant does, so the paid year follows the free months
+    instead of overlapping them. A grant ending under 48 hours away means
+    paying now; one beyond Stripe's longest trial is capped to it.
+    """
+    grant_end = max(
+        (
+            subscription.expiration
+            for subscription in subscriptions
+            if subscription.is_active
+            and subscription.expiration is not None
+            and subscription.expiration > now
+            and (subscription.info or {}).get("source") in NON_BLOCKING_COMP_SOURCES
+        ),
+        default=None,
+    )
+    if grant_end is None or grant_end < now + MIN_TRIAL_LEAD:
+        return None
+    return min(grant_end, now + MAX_TRIAL_LENGTH)
+
+
+async def resolve_free_access_trial_end(
+    session: AsyncSession, school: School
+) -> datetime | None:
+    subscriptions = list(
+        (
+            await session.execute(
+                select(Subscription).where(
+                    Subscription.school_id == school.wriveted_identifier
+                )
+            )
+        ).scalars()
+    )
+    return free_access_trial_end(subscriptions, datetime.utcnow())
 
 
 def select_school_price_id(school: School) -> str:
@@ -214,6 +262,10 @@ def _build_school_billing_status(
         blocking_reason = "billing_not_configured"
     else:
         blocking_reason = None
+    if offer is not None and can_start:
+        offer = offer.model_copy(
+            update={"trial_ends_at": free_access_trial_end(subscriptions, now)}
+        )
     settings = get_settings()
     return SchoolBillingStatus(
         entitlement=entitlement,

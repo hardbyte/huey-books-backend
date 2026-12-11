@@ -8,10 +8,12 @@ attaches to the school regardless of who pays.
 """
 
 import asyncio
+import calendar
 from datetime import datetime, timedelta
 from uuid import uuid4
 
 import stripe
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from stripe import APIConnectionError, APIError, IdempotencyError, StripeError
@@ -35,6 +37,7 @@ from app.services.school_access import (
 )
 from app.services.school_billing_status import (
     recompute_school_access,
+    resolve_free_access_trial_end,
     resolve_school_billing_status,
     select_school_price_id,
 )
@@ -200,9 +203,11 @@ async def _reserve_attempt(
         configured_price_id = select_school_price_id(school)
     except ValueError as error:
         raise SchoolBillingError(str(error)) from error
+    trial_end = await resolve_free_access_trial_end(session, school)
     attempt = SchoolBillingAttempt(
         school_id=school.wriveted_identifier,
         method=method,
+        trial_end=trial_end,
         status=SchoolBillingAttemptStatus.CREATING,
         client_idempotency_key=client_key,
         configured_price_id=configured_price_id,
@@ -281,6 +286,11 @@ async def _ensure_school_billing_customer(
         return account.stripe_customer_id
 
 
+def _unix_utc(moment: datetime) -> int:
+    """Unix time for a naive UTC datetime, whatever the host's time zone."""
+    return calendar.timegm(moment.utctimetuple())
+
+
 def _start_result(attempt: SchoolBillingAttempt) -> SchoolBillingStartResult:
     return SchoolBillingStartResult(
         attempt_id=attempt.id,
@@ -314,8 +324,17 @@ async def create_school_checkout_session(
         return _start_result(attempt)
 
     customer_id = await _ensure_school_billing_customer(session, school, attempt)
+    trial_end = attempt.trial_end
     app_url = settings.HUEY_BOOKS_APP_URL.rstrip("/")
     wriveted_id = str(school.wriveted_identifier)
+    subscription_data: dict = {
+        "metadata": {
+            "wriveted_school_id": wriveted_id,
+            "school_billing_attempt_id": str(attempt.id),
+        }
+    }
+    if trial_end is not None:
+        subscription_data["trial_end"] = _unix_utc(trial_end)
     params = {
         "mode": "subscription",
         "line_items": [{"price": attempt.configured_price_id, "quantity": 1}],
@@ -327,12 +346,7 @@ async def create_school_checkout_session(
             "wriveted_school_id": wriveted_id,
             "school_billing_attempt_id": str(attempt.id),
         },
-        "subscription_data": {
-            "metadata": {
-                "wriveted_school_id": wriveted_id,
-                "school_billing_attempt_id": str(attempt.id),
-            }
-        },
+        "subscription_data": subscription_data,
         "allow_promotion_codes": True,
         "expires_at": int(attempt.expires_at.timestamp()),
         "idempotency_key": f"{attempt.id}:checkout-session",
@@ -363,6 +377,7 @@ async def create_school_checkout_session(
         "Created school checkout session",
         wriveted_school_id=wriveted_id,
         checkout_session_id=checkout_session.id,
+        trial_end=trial_end,
     )
     return _start_result(attempt)
 
@@ -540,6 +555,16 @@ async def create_school_invoice_subscription(
         raise SchoolBillingError("Invoice attempt has no billing email")
     attempt_billing_name = attempt.billing_name
     attempt_po_number = attempt.purchase_order_number
+    trial_end = attempt.trial_end
+    trial_params: dict = {}
+    if trial_end is not None:
+        trial_params["trial_end"] = _unix_utc(trial_end)
+        if attempt_po_number is not None:
+            # A trial's first invoice is for nothing, so the purchase order goes on the
+            # subscription to reach the invoice issued when the trial ends.
+            trial_params["invoice_settings"] = {
+                "custom_fields": [{"name": "PO number", "value": attempt_po_number}]
+            }
 
     def _create_on_stripe():
         stripe.Customer.modify(
@@ -564,6 +589,7 @@ async def create_school_invoice_subscription(
             },
             expand=["latest_invoice"],
             idempotency_key=f"{attempt.id}:invoice-subscription",
+            **trial_params,
         )
         latest_invoice = stripe_field(subscription, "latest_invoice")
         invoice_id = (
@@ -593,7 +619,7 @@ async def create_school_invoice_subscription(
             "Could not create invoice subscription. Please try again."
         )
 
-    if attempt_po_number and invoice_id:
+    if attempt_po_number and invoice_id and trial_end is None:
         try:
             await asyncio.to_thread(
                 stripe.Invoice.modify,
@@ -610,25 +636,46 @@ async def create_school_invoice_subscription(
                 error=str(error),
             )
 
+    # During a trial the first invoice is for nothing and Stripe marks it paid,
+    # so there is no invoice to pay or wait on yet and the school's free access
+    # still covers it. The real invoice is issued when the trial ends, and its
+    # invoice.finalized event gives net-terms access then.
     hosted_invoice_url = (
-        latest_invoice.get("hosted_invoice_url") if latest_invoice else None
+        latest_invoice.get("hosted_invoice_url")
+        if latest_invoice and trial_end is None
+        else None
     )
 
+    # A trial's zero first invoice is paid inside Subscription.create, so its
+    # invoice.paid webhook can already have marked this attempt PAID. Lock in
+    # the webhook's order (school, then attempt) and re-read before writing.
+    if await lock_school_access_async(session, school.wriveted_identifier) is None:
+        raise SchoolNotFoundError
+    attempt = (
+        await session.execute(
+            select(SchoolBillingAttempt)
+            .where(SchoolBillingAttempt.id == attempt.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     attempt.stripe_customer_id = customer_id
     attempt.stripe_subscription_id = subscription.id
-    attempt.stripe_invoice_id = invoice_id
-    attempt.hosted_invoice_url = hosted_invoice_url
-    attempt.status = SchoolBillingAttemptStatus.INVOICE_OPEN
-    attempt.expires_at = datetime.utcnow() + timedelta(
-        days=(attempt.invoice_days_until_due or settings.INVOICE_DAYS_UNTIL_DUE)
-        + settings.INVOICE_PENDING_GRACE_DAYS
-    )
-    await grant_invoice_pending_access(
-        session,
-        school,
-        attempt.expires_at,
-        billing_attempt_id=attempt.id,
-    )
+    if attempt.status != SchoolBillingAttemptStatus.PAID:
+        attempt.stripe_invoice_id = invoice_id
+        attempt.hosted_invoice_url = hosted_invoice_url
+        attempt.status = SchoolBillingAttemptStatus.INVOICE_OPEN
+        attempt.expires_at = datetime.utcnow() + timedelta(
+            days=(attempt.invoice_days_until_due or settings.INVOICE_DAYS_UNTIL_DUE)
+            + settings.INVOICE_PENDING_GRACE_DAYS
+        )
+    if trial_end is None and attempt.status != SchoolBillingAttemptStatus.PAID:
+        await grant_invoice_pending_access(
+            session,
+            school,
+            attempt.expires_at,
+            billing_attempt_id=attempt.id,
+        )
     await recompute_school_access(session, school)
     await session.commit()
 
@@ -638,5 +685,6 @@ async def create_school_invoice_subscription(
         stripe_subscription_id=subscription.id,
         stripe_customer_id=customer_id,
         po_number=attempt_po_number,
+        trial_end=trial_end,
     )
     return _start_result(attempt)

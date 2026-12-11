@@ -51,16 +51,27 @@ The dedicated `school_billing_accounts` customer must not be inferred from old
 subscription rows: the historical payer may be a parent or sponsor whose portal
 must not be exposed to a school administrator.
 
+## Subscribing during free access
+
+A school with a live invite, staff or contribution grant that starts card or
+invoice billing gets a Stripe trial ending when that grant ends, so the paid
+year follows the free time. Grants ending within about 48 hours (Stripe's
+minimum trial) get no trial; longer than 730 days are capped to it. The date is
+stored on the billing attempt so replays repeat it. `offer.trial_ends_at` in
+`billing-status` discloses the date. The design, including the invoice path and
+the renewal net-terms grant, is in
+[school-invitations-design.md](school-invitations-design.md#paying-after-an-invite).
+
 ## Stripe event transitions
 
 | Event | Durable transition |
 | --- | --- |
-| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | Correlate the attempt; mark paid only for a successful/no-payment-required session; persist the subscription and recompute access |
+| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | Correlate the attempt; mark paid only for a successful/no-payment-required session; persist the subscription; retire superseded grants unless the subscription is trialing; recompute access |
 | `checkout.session.expired`, `checkout.session.async_payment_failed` | Mark only the matching attempt terminal |
-| `invoice.finalized` | Store the hosted invoice URL; payment remains pending |
-| `invoice.paid` | Set `paid_at`, mark the attempt paid, retire superseded grants, recompute access |
+| `invoice.finalized` | Store the hosted invoice URL; payment remains pending. For an open send-invoice `subscription_cycle` invoice (renewal or post-trial) on an already-paid subscription, confirmed open with Stripe, grant `invoice_pending` access until the due date plus grace |
+| `invoice.paid` | Set `paid_at`, mark the attempt paid, retire superseded grants unless the subscription is trialing, recompute access |
 | `invoice.finalization_failed` | Keep the attempt and net-terms access open, record the actionable error, and wait for correction/retry or bounded expiry |
-| `invoice.voided`, `invoice.marked_uncollectible` | Mark the matching attempt terminal, retire its pending grant, recompute without disturbing unrelated grants |
+| `invoice.voided`, `invoice.marked_uncollectible` | Mark the matching attempt terminal, retire its pending grant, recompute without disturbing unrelated grants. For a renewal invoice of a paid attempt, retire only the grant recorded for that invoice |
 | `customer.subscription.created`, `customer.subscription.updated` | Refresh Stripe status without inventing payment evidence |
 | `customer.subscription.deleted` | Retire that subscription and recompute from any replacement paid subscription or live grant |
 
