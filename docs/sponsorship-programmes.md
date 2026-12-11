@@ -57,7 +57,9 @@ billing_accounts ─┬─< sponsorship_programmes ─< school_sponsorships >─
    email per school's administrators, with one reminder after 14 days. A
    school that already has an accepted sponsorship or its own live paid
    subscription is listed as "already covered" and is not offered.
-5. **Acceptance.** Accepting creates a `comp_programme_<programme>_<school>`
+5. **Acceptance.** (Open for review: single sponsorships now cover a school
+   as soon as they are paid and let it opt out; a programme could do the same,
+   asking only for usage sharing.) Accepting creates a `comp_programme_<programme>_<school>`
    grant (source `programme`) that ends at the term end. When `share_usage` is
    `required`, the offer says so before the school accepts; when `optional`,
    the school chooses. Acceptances beyond `max_schools` are refused with "this

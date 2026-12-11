@@ -28,9 +28,10 @@ complimentary campaign.
 We reject one Stripe subscription per school for programmes (one invoice per
 school, and renewals that drift apart within one funding term), a single
 subscription whose quantity tracks acceptances (prorated invoices each month,
-which do not match a purchase order), and enrolling schools without their
-acceptance (it overrides the "school accepts" rule and would tie schools to a
-funder's reporting without consent). Unvetted self-serve programmes are
+which do not match a purchase order), and sharing a school's usage with a
+funder without the school's agreement. Single sponsorships no longer wait for
+the school to accept; whether a programme covers schools until they opt out,
+rather than waiting for each to accept, is open for review. Unvetted self-serve programmes are
 rejected because they would let anyone message every school in a region under
 an official-sounding name.
 
