@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 from structlog import get_logger
 
 from app.models import ClassGroup, Event, School, Student, Subscription
+from app.models.billing_account import SchoolSponsorship, SchoolSponsorshipStatus
 from app.models.collection import Collection
 from app.models.educator import Educator
 from app.models.school import SchoolBookbotType, SchoolState
@@ -265,6 +266,26 @@ class SchoolRepositoryImpl(SchoolRepository):
         )
         return result.scalars().first()
 
+    @staticmethod
+    def _admin_emails_stmt(school_id: int):
+        return (
+            select(User.email)
+            .join(SchoolAdmin, SchoolAdmin.id == User.id)
+            .where(
+                SchoolAdmin.school_id == school_id,
+                User.is_active.is_(True),
+                User.email.is_not(None),
+            )
+            .order_by(User.email)
+        )
+
+    def admin_emails(self, db: Session, school_id: int) -> list[str]:
+        """Emails of the school's active administrators."""
+        return list(db.execute(self._admin_emails_stmt(school_id)).scalars())
+
+    async def aadmin_emails(self, db: AsyncSession, school_id: int) -> list[str]:
+        return list((await db.execute(self._admin_emails_stmt(school_id))).scalars())
+
     async def ahas_admin(self, db: AsyncSession, school_id: int) -> bool:
         return bool(
             (
@@ -436,22 +457,34 @@ class SchoolRepositoryImpl(SchoolRepository):
         is_collection_connected: Optional[bool] = None,
         has_active_subscription: Optional[bool] = None,
         official_identifier: Optional[str] = None,
+        sponsored: Optional[bool] = None,
         skip: int = 0,
         limit: int = 100,
     ) -> Sequence[School]:
         """Get schools with optional filters and pagination."""
+        filtered = self.get_all_query_with_optional_filters(
+            db,
+            country_code=country_code,
+            state=state,
+            postcode=postcode,
+            query_string=query_string,
+            is_active=is_active,
+            is_collection_connected=is_collection_connected,
+            has_active_subscription=has_active_subscription,
+            official_identifier=official_identifier,
+        )
+        if sponsored is not None:
+            has_sponsor = (
+                select(SchoolSponsorship.id)
+                .where(
+                    SchoolSponsorship.school_id == School.wriveted_identifier,
+                    SchoolSponsorship.status == SchoolSponsorshipStatus.ACCEPTED,
+                )
+                .exists()
+            )
+            filtered = filtered.where(has_sponsor if sponsored else ~has_sponsor)
         query = self.apply_pagination(
-            self.get_all_query_with_optional_filters(
-                db,
-                country_code=country_code,
-                state=state,
-                postcode=postcode,
-                query_string=query_string,
-                is_active=is_active,
-                is_collection_connected=is_collection_connected,
-                has_active_subscription=has_active_subscription,
-                official_identifier=official_identifier,
-            ),
+            filtered,
             skip=skip,
             limit=limit,
         )

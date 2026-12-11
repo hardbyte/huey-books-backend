@@ -41,8 +41,14 @@ async def test_unconfigured_prices_preserve_read_only_status(
         else []
     )
     result.scalars.return_value.__iter__.return_value = iter(subscriptions)
-    session.execute.return_value = result
-    session.get.return_value = object() if paid else None
+    school_account = MagicMock()
+    school_account.scalar_one_or_none.return_value = (
+        SimpleNamespace(id=uuid4(), stripe_customer_id="cus_existing") if paid else None
+    )
+    pending_offers = MagicMock()
+    pending_offers.scalar_one.return_value = 0
+    # Latest attempt, subscriptions, the school's own account, pending offers.
+    session.execute.side_effect = [result, result, school_account, pending_offers]
     price_lookup = AsyncMock()
     monkeypatch.setattr(school_billing_status, "get_price_info", price_lookup)
     monkeypatch.setattr(school_billing_status, "get_price_info_sync", price_lookup)

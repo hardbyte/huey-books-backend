@@ -72,6 +72,24 @@ class SchoolBillingAttempt(Base):
     )
     client_idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
     configured_price_id: Mapped[str] = mapped_column(String, nullable=False)
+    billing_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "billing_accounts.id",
+            name="fk_school_billing_attempt_billing_account",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
+    school_sponsorship_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "school_sponsorships.id",
+            name="fk_school_billing_attempt_sponsorship",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
     stripe_customer_id: Mapped[str | None] = mapped_column(String, nullable=True)
     stripe_checkout_session_id: Mapped[str | None] = mapped_column(
         String, nullable=True, unique=True
@@ -136,6 +154,11 @@ class SchoolBillingAttempt(Base):
 
 
 class SchoolBillingAccount(Base):
+    """Retained for rollback: written alongside a school's ``BillingAccount``.
+
+    Never read by current code. Dropped by a later contract migration.
+    """
+
     __tablename__ = "school_billing_accounts"  # type: ignore[assignment]
 
     school_id: Mapped[uuid.UUID] = mapped_column(

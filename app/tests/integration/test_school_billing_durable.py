@@ -18,6 +18,7 @@ from app.models.school_billing import (
     StripeEventReceipt,
 )
 from app.models.subscription import Subscription, SubscriptionType
+from app.services import billing_accounts as billing_accounts_module
 from app.services import school_billing as school_billing_module
 from app.services import school_billing_status as school_billing_status_module
 from app.services.school_access import (
@@ -33,6 +34,21 @@ from app.services.school_billing import create_school_checkout_session
 from app.services.school_billing_status import resolve_school_billing_status
 from app.services.stripe_events import process_stripe_event
 from app.services.stripe_price_cache import StripePriceInfo
+
+
+class _SchoolBillingStripe:
+    """Customer creation moved to billing_accounts; follow school_billing's patch."""
+
+    def __getattr__(self, name):
+        return getattr(school_billing_module.stripe, name)
+
+    def __setattr__(self, name, value):
+        setattr(school_billing_module.stripe, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _customers_follow_school_billing_stripe(monkeypatch):
+    monkeypatch.setattr(billing_accounts_module, "stripe", _SchoolBillingStripe())
 
 
 @pytest.mark.asyncio

@@ -47,9 +47,13 @@ The aggregate also returns a machine-readable `blocking_reason` and structured
 recurring-price display data so clients can explain blocked states and disclose
 the full commitment before creating an invoice.
 
-The dedicated `school_billing_accounts` customer must not be inferred from old
+The school's own customer lives on its `billing_accounts` row (dual-written to
+`school_billing_accounts` for rollback). It must not be inferred from old
 subscription rows: the historical payer may be a parent or sponsor whose portal
-must not be exposed to a school administrator.
+must not be exposed to a school administrator. Attempts and subscriptions record
+their payer; a sponsor's attempt blocks the school's own with
+`sponsor_attempt_in_progress`. See
+[Billing accounts and school sponsorship](billing-accounts-and-sponsorship.md).
 
 ## Subscribing during free access
 

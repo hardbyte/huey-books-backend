@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.school_billing import (
     OPEN_COLLECTIBLE_ATTEMPT_STATUSES,
-    SchoolBillingAccount,
     SchoolBillingAttempt,
 )
 
@@ -43,21 +42,10 @@ class SchoolBillingRepository:
             )
         ).scalar_one_or_none()
 
-    async def get_account(
-        self, session: AsyncSession, school_id: UUID
-    ) -> SchoolBillingAccount | None:
-        return await session.get(SchoolBillingAccount, school_id)
-
     async def add_attempt(
         self, session: AsyncSession, attempt: SchoolBillingAttempt
     ) -> None:
         session.add(attempt)
-        await session.flush()
-
-    async def add_account(
-        self, session: AsyncSession, account: SchoolBillingAccount
-    ) -> None:
-        session.add(account)
         await session.flush()
 
 

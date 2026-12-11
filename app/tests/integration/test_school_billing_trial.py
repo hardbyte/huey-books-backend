@@ -25,6 +25,7 @@ from app.models.school_billing import (
 )
 from app.models.subscription import Subscription, SubscriptionType
 from app.repositories.school_repository import school_repository
+from app.services import billing_accounts as billing_accounts_module
 from app.services import school_billing as school_billing_module
 from app.services import school_billing_status as school_billing_status_module
 from app.services.school_access import (
@@ -44,6 +45,21 @@ from app.services.stripe_events import process_stripe_event
 from app.services.stripe_price_cache import StripePriceInfo
 
 PRICE_ID = "price_trial_school"
+
+
+class _SchoolBillingStripe:
+    """Customer creation lives in billing_accounts; follow school_billing's patch."""
+
+    def __getattr__(self, name):
+        return getattr(school_billing_module.stripe, name)
+
+    def __setattr__(self, name, value):
+        setattr(school_billing_module.stripe, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _customers_follow_school_billing_stripe(monkeypatch):
+    monkeypatch.setattr(billing_accounts_module, "stripe", _SchoolBillingStripe())
 
 
 @pytest.fixture(autouse=True)

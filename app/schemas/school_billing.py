@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -23,6 +24,7 @@ class SchoolBillingAttemptBrief(BaseModel):
     purchase_order_number: str | None = None
     expires_at: datetime | None = None
     failure_reason: str | None = None
+    paid_by_sponsor: bool = False
 
 
 class PaidSchoolSubscription(BaseModel):
@@ -50,6 +52,12 @@ class SchoolBillingOffer(BaseModel):
     trial_ends_at: datetime | None = None
 
 
+class SchoolBillingPayer(BaseModel):
+    kind: Literal["school", "sponsor"]
+    display_name: str | None = None
+    sponsorship_id: UUID | None = None
+
+
 class SchoolBillingStatus(BaseModel):
     entitlement: SchoolBillingEntitlement
     current_attempt: SchoolBillingAttemptBrief | None = None
@@ -57,6 +65,8 @@ class SchoolBillingStatus(BaseModel):
     capabilities: SchoolBillingCapabilities
     invoice_first: bool
     offer: SchoolBillingOffer | None
+    payer: SchoolBillingPayer | None = None
+    pending_sponsorship_offers: int = 0
 
 
 class SchoolBillingStartResult(BaseModel):

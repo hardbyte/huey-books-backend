@@ -101,6 +101,8 @@ class SchoolSelectorOption(SchoolBrief):
     country_code: str | None
     info: SchoolInfo
     admins: list[UserBrief | SchoolAdministratorPresence]
+    # Only for platform staff: who pays for the school through a sponsorship.
+    sponsor_name: str | None = None
 
     @field_validator("info", mode="before")
     @classmethod
