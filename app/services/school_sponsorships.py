@@ -225,7 +225,9 @@ async def _views(
                 expires_at=sponsorship.expires_at,
                 responded_at=sponsorship.responded_at,
                 ended_at=sponsorship.ended_at,
-                invoice_available=not any(
+                # A purpose has no school to invoice against until staff place it.
+                invoice_available=sponsorship.school_id is not None
+                and not any(
                     attempt.status in UNPAID_INVOICE_STATUSES for attempt in attempts
                 ),
                 latest_attempt=(

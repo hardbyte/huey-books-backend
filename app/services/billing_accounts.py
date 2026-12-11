@@ -311,7 +311,7 @@ async def invite_member(
     await session.flush()
     settings = get_settings()
     accept_url = (
-        f"{settings.SCHOOL_ADMIN_URL.rstrip('/')}/billing-accounts/accept-invitation"
+        f"{settings.SCHOOL_ADMIN_URL.rstrip('/')}/billing-accounts/accept-invitation/"
         f"?token={token}"
     )
     await send_email_reliable(

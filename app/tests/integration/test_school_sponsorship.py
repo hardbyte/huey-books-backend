@@ -606,7 +606,7 @@ async def test_billing_admins_are_explicit(async_client, session, world):
         ["nobody-here@example.com", w.stranger.email.lower()]
     )
     links = [
-        email["html_content"].split("accept-invitation?token=")[1].split('"')[0]
+        email["html_content"].split("accept-invitation/?token=")[1].split('"')[0]
         for email in _emails_with_subject(session, "Help manage Parents of the school")
         if w.stranger.email.lower() in email["to_emails"]
     ]
@@ -905,6 +905,7 @@ async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
     sponsorship = started.json()
     assert sponsorship["school_id"] is None
     assert sponsorship["purpose"] == "A school that needs it"
+    assert sponsorship["invoice_available"] is False
 
     # Neither side of the request can leave out both a school and a purpose.
     empty = await async_client.post(
