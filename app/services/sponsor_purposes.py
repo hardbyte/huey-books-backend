@@ -176,6 +176,14 @@ def _staff_and_sponsor_recipients(session, account: BillingAccount) -> list[str]
     return sorted(recipients)
 
 
+PAYABLE_AFTER_CLOSE = (
+    SchoolSponsorshipStatus.OFFERED,
+    SchoolSponsorshipStatus.EXPIRED,
+    SchoolSponsorshipStatus.WITHDRAWN,
+)
+LIVE_SUBSCRIPTION_STATUSES = ("active", "trialing", "past_due")
+
+
 def handle_purpose_sponsorship_event(
     session, event_type: str, event_data: dict
 ) -> bool:
@@ -218,9 +226,12 @@ def handle_purpose_sponsorship_event(
             sponsorship.paid_through is None or period_end > sponsorship.paid_through
         ):
             sponsorship.paid_through = period_end
-        if sponsorship.status == SchoolSponsorshipStatus.OFFERED:
+        # Payment wins: a checkout left open while the sponsor withdrew, or past
+        # the unpaid expiry, still has to reach staff to be placed.
+        if sponsorship.status in PAYABLE_AFTER_CLOSE:
             sponsorship.status = SchoolSponsorshipStatus.ACCEPTED
             sponsorship.responded_at = datetime.now(timezone.utc)
+            sponsorship.ended_at = None
             account = session.get(BillingAccount, sponsorship.billing_account_id)
             settings = get_settings()
             send_email_reliable_sync(
@@ -337,6 +348,10 @@ async def place(
         (items[0].get("price") or {}).get("id") if items else None
     ) or purpose_price_id(sponsorship)
     stripe_status = remote.get("status")
+    if stripe_status not in LIVE_SUBSCRIPTION_STATUSES:
+        raise WorkspaceConflict(
+            "This sponsorship's Stripe subscription is no longer live"
+        )
 
     sponsorship.school_id = school.wriveted_identifier
     session.add(

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -255,7 +255,18 @@ class SchoolSponsorshipRepository:
             )
             .where(SchoolSponsorship.billing_account_id == account_id)
         )
-        if status is not None:
+        # Unpaid sponsorships expire lazily, so filter on the status a reader
+        # sees rather than the stored one.
+        now = datetime.now(timezone.utc)
+        stale = and_(
+            SchoolSponsorship.status == SchoolSponsorshipStatus.OFFERED,
+            SchoolSponsorship.expires_at <= now,
+        )
+        if status == SchoolSponsorshipStatus.OFFERED:
+            query = query.where(SchoolSponsorship.status == status, not_(stale))
+        elif status == SchoolSponsorshipStatus.EXPIRED:
+            query = query.where(or_(SchoolSponsorship.status == status, stale))
+        elif status is not None:
             query = query.where(SchoolSponsorship.status == status)
         return [
             (sponsorship, school)

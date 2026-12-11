@@ -30,7 +30,7 @@ def upgrade():
         sa.Column("paid_through", sa.DateTime(timezone=True), nullable=True),
     )
     op.create_unique_constraint(
-        "school_sponsorships_stripe_subscription_id_key",
+        "uq_school_sponsorships_stripe_subscription_id",
         "school_sponsorships",
         ["stripe_subscription_id"],
     )
@@ -49,7 +49,7 @@ def downgrade():
     )
     op.alter_column("school_sponsorships", "school_id", nullable=False)
     op.drop_constraint(
-        "school_sponsorships_stripe_subscription_id_key",
+        "uq_school_sponsorships_stripe_subscription_id",
         "school_sponsorships",
         type_="unique",
     )

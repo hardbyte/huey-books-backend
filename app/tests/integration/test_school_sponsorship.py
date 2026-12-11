@@ -623,6 +623,14 @@ async def test_billing_admins_are_explicit(async_client, session, world):
         f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
     )
     assert not_yet.status_code == 404
+    # A forwarded link is no use to someone signed in with another address.
+    forwarded = await async_client.post(
+        "/v1/billing-account-invitations/accept",
+        headers=w.headers(w.payer_school_admin),
+        json={"token": token},
+    )
+    assert forwarded.status_code == 404
+    assert "different email" in forwarded.json()["detail"]
     accepted = await async_client.post(
         "/v1/billing-account-invitations/accept",
         headers=w.headers(w.stranger),
@@ -666,6 +674,13 @@ async def test_billing_admins_are_explicit(async_client, session, world):
         f"/v1/billing-accounts/{account['id']}", headers=w.headers(w.stranger)
     )
     assert gone.status_code == 404
+    # A removed admin can't use their old link to read the account again.
+    again = await async_client.post(
+        "/v1/billing-account-invitations/accept",
+        headers=w.headers(w.stranger),
+        json={"token": token},
+    )
+    assert again.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -936,6 +951,13 @@ async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
         json={"billing_email": "accounts@example.com"},
     )
     assert invoice.status_code == 409
+    # The sponsor withdraws with the checkout still open, then pays it anyway:
+    # the payment must still reach staff rather than strand the money.
+    withdrawn = await async_client.post(
+        f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/withdraw",
+        headers=w.headers(w.parent),
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
 
     period_end = int((datetime.utcnow() + timedelta(days=365)).timestamp())
     metadata = {
@@ -971,7 +993,9 @@ async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
     listed = await async_client.get(
         f"/v1/billing-accounts/{account['id']}/sponsorships",
         headers=w.headers(w.parent),
+        params={"status": "accepted"},
     )
+    assert [row["id"] for row in listed.json()] == [sponsorship["id"]]
     assert listed.json()[0]["paying"] == "paying"
     withdraw = await async_client.post(
         f"/v1/billing-accounts/{account['id']}/sponsorships/{sponsorship['id']}/withdraw",

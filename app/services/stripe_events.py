@@ -1,4 +1,5 @@
 import hashlib
+import html
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -26,7 +27,10 @@ from app.models.billing_account import (
     SchoolSponsorshipStatus,
 )
 from app.models.event import EventSlackChannel
-from app.services.sponsor_purposes import handle_purpose_sponsorship_event
+from app.services.sponsor_purposes import (
+    PAYABLE_AFTER_CLOSE,
+    handle_purpose_sponsorship_event,
+)
 from app.models.product import Product
 from app.models.school import SchoolState
 from app.models.school_billing import (
@@ -878,16 +882,23 @@ def _accept_funded_sponsorship(session, school: School, sponsorship_id) -> None:
         .where(SchoolSponsorship.id == sponsorship_id)
         .with_for_update()
     ).scalar_one_or_none()
-    if sponsorship is None or sponsorship.status != SchoolSponsorshipStatus.OFFERED:
-        if (
-            sponsorship is not None
-            and sponsorship.status != SchoolSponsorshipStatus.ACCEPTED
-        ):
-            logger.warning(
-                "Sponsor payment landed on a closed sponsorship",
-                school_sponsorship_id=str(sponsorship.id),
-                status=str(sponsorship.status),
-            )
+    if sponsorship is None or sponsorship.status == SchoolSponsorshipStatus.ACCEPTED:
+        return
+    # Payment wins over an unpaid sponsorship that lapsed or was withdrawn
+    # while an invoice was still open, so the school can still say no thanks
+    # and the sponsor can manage renewal.
+    if sponsorship.status not in PAYABLE_AFTER_CLOSE:
+        logger.error(
+            "Sponsor payment landed on a closed sponsorship",
+            school_sponsorship_id=str(sponsorship.id),
+            status=str(sponsorship.status),
+        )
+        _alert_staff_sponsorship(
+            session,
+            "A sponsor paid for a sponsorship the school had declined",
+            sponsorship.id,
+            school,
+        )
         return
     other = session.execute(
         select(SchoolSponsorship.id).where(
@@ -905,9 +916,35 @@ def _accept_funded_sponsorship(session, school: School, sponsorship_id) -> None:
             other_sponsorship_id=str(other[0]),
             wriveted_school_id=str(school.wriveted_identifier),
         )
+        _alert_staff_sponsorship(
+            session, "Two sponsors paid for the same school", sponsorship.id, school
+        )
         return
     sponsorship.status = SchoolSponsorshipStatus.ACCEPTED
     sponsorship.responded_at = datetime.now(timezone.utc)
+    sponsorship.ended_at = None
+
+
+def _alert_staff_sponsorship(session, subject: str, sponsorship_id, school) -> None:
+    recipients = list(get_settings().STAFF_ALERT_EMAILS)
+    if not recipients:
+        return
+    send_email_reliable_sync(
+        db=session,
+        email_data={
+            "from_email": get_settings().BROADCAST_FROM_EMAIL,
+            "from_name": "Huey Books",
+            "to_emails": recipients,
+            "subject": f"Sponsorship needs attention: {subject}",
+            "html_content": (
+                f"<p>{html.escape(subject)}.</p>"
+                f"<p>School: {html.escape(school.name)}<br>"
+                f"Sponsorship: {html.escape(str(sponsorship_id))}</p>"
+                "<p>Move or refund one payment in Stripe.</p>"
+            ),
+        },
+        email_type=EmailType.TRANSACTIONAL,
+    )
 
 
 def _record_school_billing_event(

@@ -43,6 +43,10 @@ logger = get_logger()
 
 ACCOUNT_NOT_FOUND = "Billing account not found"
 INVITATION_INVALID = "This invitation has expired or was already used"
+INVITATION_WRONG_ACCOUNT = (
+    "This invitation is for a different email address. Sign in with the address "
+    "it was sent to"
+)
 INVITATION_VALID_FOR = timedelta(days=14)
 
 
@@ -360,7 +364,11 @@ async def revoke_invitation(
 async def accept_invitation(
     session: AsyncSession, actor: User, token: str
 ) -> BillingAccount:
-    """The signed-in user who holds the link becomes a billing administrator."""
+    """The invited person, signed in with the invited address, becomes an admin.
+
+    Matching the address means a forwarded or leaked link is no use to anyone
+    else.
+    """
     if not actor.is_active or actor.type == UserAccountType.STUDENT:
         raise WorkspaceNotFound(INVITATION_INVALID)
     invitation = await billing_account_repository.invitation_by_token_hash(
@@ -372,6 +380,15 @@ async def accept_invitation(
         or invitation.revoked_at is not None
         or invitation.expires_at <= now
         or (invitation.accepted_at is not None and invitation.accepted_by != actor.id)
+    ):
+        raise WorkspaceNotFound(INVITATION_INVALID)
+    if (actor.email or "").strip().lower() != invitation.email:
+        raise WorkspaceNotFound(INVITATION_WRONG_ACCOUNT)
+    if invitation.accepted_at is not None and (
+        await billing_account_repository.get_member(
+            session, invitation.billing_account_id, actor.id
+        )
+        is None
     ):
         raise WorkspaceNotFound(INVITATION_INVALID)
     if invitation.accepted_at is None:

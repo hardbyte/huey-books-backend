@@ -52,7 +52,11 @@ Whether a sponsorship is currently paying is not stored: it is the state of the
 latest subscription funded by it (paid and unexpired, lapsed, or none yet), so
 the lapse sweep, cancellations and webhooks need no extra transition. An
 offer past `expires_at` (30 days) is shown as expired when read and is marked
-`expired` when either side next acts, so no sweep is needed.
+`expired` when either side next acts, so no sweep is needed. Payment wins: an
+`invoice.paid` for a sponsorship that expired or was withdrawn while its
+checkout or invoice was still open makes it `accepted`, so the school can still
+say no thanks and a purpose still reaches staff. If the school declined or
+already has another paid sponsor, staff are emailed to move or refund it.
 
 Person accounts serve the "family payer" in
 [ADR 0003](adr/0003-separate-education-library-and-billing-ownership.md). Legacy
@@ -68,7 +72,7 @@ family subscriptions keep `parent_id` and are not migrated.
 | Use a school account | Anyone with `billing` permission on the owning school |
 | Manage an organisation or person account | Its billing admins; platform staff |
 | Invite or remove billing admins | Billing admins. The last admin, and a person account's owner, cannot be removed |
-| Accept an invitation | Any signed-in, active non-student holding the link |
+| Accept an invitation | The invited address, signed in, active and not a student |
 | View, decline or say no thanks to sponsorships of a school | Anyone with `billing` permission on the beneficiary |
 | See unplaced sponsorships and place them; filter schools by sponsor | Platform staff |
 
@@ -158,8 +162,9 @@ After that its renewals and cancellation take the ordinary sponsored path.
 Adding an administrator emails a single-use link to the address given and
 returns the same response whether or not that email has an account, so the
 form cannot reveal who uses Huey Books. Resending replaces the earlier link.
-Whoever signs in and opens the link within 14 days becomes an administrator;
-billing admins can list and revoke pending invitations.
+The invitee becomes an administrator by opening the link within 14 days while
+signed in with the invited address, so a forwarded link is no use to anyone
+else. Billing admins can list and revoke pending invitations.
 
 ## What each side sees
 
@@ -176,8 +181,8 @@ billing admins can list and revoke pending invitations.
   sponsorship status, latest attempt and paid-through date. Nothing else about
   the school.
 - **Staff** (`GET /schools?sponsored=true`): schools with an accepted sponsor,
-  each with `sponsor_name`. Other callers get neither the filter nor the
-  field. Sponsors find schools with the same public school search everyone
+  each with `sponsor_name`. Other callers, including library and LMS
+  integrations, get neither the filter nor the field. Sponsors find schools with the same public school search everyone
   uses; it returns name, location and whether the school has an administrator.
 - **Stripe**: the payer's customer has no `wriveted_school_id` metadata unless
   it is a school's own account. Sponsored subscriptions carry

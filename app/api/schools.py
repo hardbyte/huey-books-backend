@@ -194,6 +194,9 @@ async def get_schools(
     has_collection_permission = has_permission(
         principals, "read-collection", bulk_school_access_control_list
     )
+    # Library and LMS integrations also hold "details"; who sponsors a school
+    # is for Huey Books staff only.
+    is_staff = "role:admin" in principals
 
     schools = await school_repository.get_all_with_optional_filters(
         session,
@@ -209,7 +212,7 @@ async def get_schools(
             has_active_subscription if has_details_permission else None
         ),
         official_identifier=official_identifier,
-        sponsored=sponsored if has_details_permission else None,
+        sponsored=sponsored if is_staff else None,
         skip=pagination.skip,
         limit=pagination.limit,
     )
@@ -217,7 +220,7 @@ async def get_schools(
     logger.debug(f"Returning {len(schools)} schools")
 
     results = [SchoolSelectorOption.model_validate(school) for school in schools]
-    if has_details_permission and results:
+    if is_staff and results:
         sponsors = await school_sponsorship_repository.accepted_sponsor_names(
             session, [school.wriveted_identifier for school in results]
         )

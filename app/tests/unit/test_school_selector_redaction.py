@@ -85,7 +85,7 @@ async def test_selector_redacts_response_without_mutating_source(
         official_identifier=None,
         sponsored=True,
         pagination=PaginatedQueryParams(skip=0, limit=10),
-        principals=[],
+        principals=["role:admin"] if details else [],
     )
 
     assert (result[0].state is not None) is details
