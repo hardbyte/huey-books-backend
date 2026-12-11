@@ -35,12 +35,14 @@ INVITE_BONUS_INFO_KEY = "invite_bonus"
 
 async def _has_paying_subscription(session: AsyncSession, school: School) -> bool:
     """True if the school has an active *paying* subscription (real Stripe
-    customer — comped grants have an empty ``stripe_customer_id``)."""
+    customer — comped grants have an empty ``stripe_customer_id`` — past any
+    free trial)."""
     q = select(
         exists().where(
             Subscription.school_id == school.wriveted_identifier,
             Subscription.is_active.is_(True),
             Subscription.stripe_customer_id != "",
+            Subscription.stripe_status.is_distinct_from("trialing"),
         )
     )
     return bool((await session.execute(q)).scalar())

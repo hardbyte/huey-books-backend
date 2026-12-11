@@ -45,6 +45,9 @@ class SchoolBillingOffer(BaseModel):
     interval: str
     interval_count: int
     invoice_days_until_due: int
+    # Set while the school has free access: a subscription started now is not
+    # charged until this time.
+    trial_ends_at: datetime | None = None
 
 
 class SchoolBillingStatus(BaseModel):
