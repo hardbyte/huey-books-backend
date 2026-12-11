@@ -381,6 +381,8 @@ async def create_school_contribution_checkout_session(
 
     ``price_id`` selects one of the configured contribution prices; it must be
     one of ``STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS`` (defaults to the first).
+    Promotion codes are not offered: Stripe rejects them on a price with a
+    customer-chosen amount.
     """
     if not settings.STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS:
         raise SchoolBillingError(
@@ -409,7 +411,6 @@ async def create_school_contribution_checkout_session(
             "wriveted_school_id": wriveted_id,
             "school_name": school.name,
         },
-        "allow_promotion_codes": True,
     }
 
     try:

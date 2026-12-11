@@ -164,7 +164,8 @@ def _contribution_outcome_sentence(
 ) -> str:
     """Accurate outcome copy shared by the payer and school contribution emails.
 
-    ``outcome`` is one of ``credited``, ``activated``, ``extended``, or
+    ``outcome`` is one of ``credited``, ``activated``, ``extended``,
+    ``supported`` (the school already has open access, which is unchanged), or
     ``received`` (a fallback when the contribution could not be applied
     automatically and needs manual handling).
     """
@@ -187,6 +188,14 @@ def _contribution_outcome_sentence(
                 f"<p>Thanks to you, {school} is now live on Huey Books{when} and its "
                 "students can start reading.</p>"
             )
+        )
+    if outcome == "supported":
+        return (
+            "<p>Your school's access to Huey Books is unchanged. Their contribution "
+            "helps keep Huey running for every school.</p>"
+            if third_person
+            else f"<p>{school} keeps its access to Huey Books as it is, and your "
+            "contribution helps keep Huey running for every school.</p>"
         )
     if outcome == "extended":
         return (

@@ -46,7 +46,10 @@ from app.services.school_access import (
     invoice_pending_grant_id,
     lock_school_access_sync,
 )
-from app.services.school_billing_status import recompute_school_access_sync
+from app.services.school_billing_status import (
+    current_entitlement_sync,
+    recompute_school_access_sync,
+)
 from app.services.school_emails import (
     render_contribution_thankyou_html,
     render_school_activated_html,
@@ -1533,8 +1536,13 @@ def _handle_contribution_checkout_completed(
         outcome, expiration = _apply_or_extend_contribution_grant(
             session, school, amount_total
         )
-        access_until = expiration.date().isoformat()
-        crediting = "grant_extended" if outcome == "extended" else "school_activated"
+        if expiration is None:
+            crediting = "open_access_supported"
+        else:
+            access_until = expiration.date().isoformat()
+            crediting = (
+                "grant_extended" if outcome == "extended" else "school_activated"
+            )
 
     _record_contribution_receipt(
         session,
@@ -1631,14 +1639,21 @@ def _contribution_grant_days(amount_total: Optional[int]) -> int:
 
 def _apply_or_extend_contribution_grant(
     session, school: School, amount_total: Optional[int]
-) -> tuple[str, datetime]:
-    """Create or extend a school's comped contribution grant and activate it.
+) -> tuple[str, Optional[datetime]]:
+    """Apply a contribution to a school without a paid Stripe subscription.
 
-    Returns ``(outcome, expiration)`` where outcome is ``"activated"`` (a new or
-    lapsed grant) or ``"extended"`` (an already-live grant whose expiry moved
-    out). The granted period is proportional to the (pay-what-you-want) amount
-    paid. Contributions stack: an unexpired grant extends by the newly-computed
-    days from its current expiry, an expired/absent one from now.
+    Returns ``(outcome, expiration)``:
+
+    - ``"supported"`` with no expiration when the school is already active with
+      no time-limited entitlement (open access). A grant would put an end date
+      on access that had none, and the lapse sweep would then deactivate the
+      school, so the contribution is recorded as support and access is left
+      unchanged.
+    - ``"activated"`` (a new or lapsed grant) or ``"extended"`` (access that was
+      already live now runs longer). The granted period is proportional to the
+      pay-what-you-want amount and starts when the school's current access
+      ends, so a contribution during an invite or staff grant adds to it rather
+      than overlapping it.
     """
     now = datetime.utcnow()
     grant_days = _contribution_grant_days(amount_total)
@@ -1647,6 +1662,19 @@ def _apply_or_extend_contribution_grant(
     school = lock_school_access_sync(session, school.wriveted_identifier)
     if school is None:
         raise ValueError("School disappeared while applying contribution grant")
+
+    entitlement = current_entitlement_sync(session, school)
+    if school.state == SchoolState.ACTIVE and not entitlement.active:
+        logger.info(
+            "Contribution supports an open-access school; access unchanged",
+            school=school.name,
+        )
+        return "supported", None
+    access_ends = (
+        entitlement.expires_at
+        if entitlement.active and entitlement.expires_at
+        else None
+    )
 
     ensure_comp_product_sync(
         session, CONTRIBUTION_GRANT_PRODUCT_ID, CONTRIBUTION_GRANT_PRODUCT_NAME
@@ -1658,7 +1686,7 @@ def _apply_or_extend_contribution_grant(
         select(Subscription).where(Subscription.id == grant_id).with_for_update()
     ).scalar_one_or_none()
     if grant is None:
-        expiration = now + timedelta(days=grant_days)
+        expiration = max(now, access_ends or now) + timedelta(days=grant_days)
         grant = Subscription(
             id=grant_id,
             school_id=school.wriveted_identifier,
@@ -1670,10 +1698,14 @@ def _apply_or_extend_contribution_grant(
             info={"source": CONTRIBUTION_GRANT_SOURCE},
         )
         session.add(grant)
-        outcome = "activated"
+        outcome = (
+            "extended"
+            if access_ends and school.state == SchoolState.ACTIVE
+            else "activated"
+        )
     else:
         live = grant.is_active and grant.expiration and grant.expiration > now
-        base = grant.expiration if live else now
+        base = max(now, access_ends or now, grant.expiration if live else now)
         expiration = base + timedelta(days=grant_days)
         grant.is_active = True
         grant.expiration = expiration

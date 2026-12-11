@@ -198,6 +198,72 @@ def test_repeat_contribution_extends_by_proportional_days(
     assert 59 <= extra_days <= 61
 
 
+def _make_open_access(session, test_school):
+    """Active with no time-limited entitlement, like most long-standing schools."""
+    test_school.state = SchoolState.ACTIVE
+    session.add(test_school)
+    session.commit()
+
+
+@patch("app.services.stripe_events.StripeCustomer")
+def test_contribution_to_open_access_school_leaves_access_unchanged(
+    mock_cust, session, test_school
+):
+    _make_open_access(session, test_school)
+
+    _handle_contribution_checkout_completed(
+        session,
+        _fresh_school(session, test_school),
+        _contribution_event(test_school, "cs_open", amount_total=2000),
+    )
+    session.commit()
+    session.refresh(test_school)
+
+    # A grant would give open access an end date, after which the lapse sweep
+    # deactivates the school.
+    assert subscription_repository.get_by_id(session, _grant_id(test_school)) is None
+    assert test_school.state == SchoolState.ACTIVE
+    receipt = session.execute(
+        select(StripeContributionReceipt).where(
+            StripeContributionReceipt.checkout_session_id == "cs_open"
+        )
+    ).scalar_one()
+    assert receipt.crediting == "open_access_supported"
+
+
+@patch("app.services.stripe_events.StripeCustomer")
+def test_contribution_during_a_free_grant_adds_after_it(
+    mock_cust, session, test_school
+):
+    _make_open_access(session, test_school)
+    session.merge(Product(id="comp_school_invite", name="School invite (comped)"))
+    invite_ends = datetime.utcnow() + timedelta(days=90)
+    session.add(
+        Subscription(
+            id=f"comp_invite_{test_school.wriveted_identifier}",
+            school_id=test_school.wriveted_identifier,
+            type=SubscriptionType.SCHOOL,
+            stripe_customer_id="",
+            is_active=True,
+            expiration=invite_ends,
+            product_id="comp_school_invite",
+            info={"source": "invite_grant"},
+        )
+    )
+    session.commit()
+
+    _handle_contribution_checkout_completed(
+        session,
+        _fresh_school(session, test_school),
+        _contribution_event(test_school, "cs_trial", amount_total=2500),
+    )
+    session.commit()
+
+    grant = subscription_repository.get_by_id(session, _grant_id(test_school))
+    # One month's contribution buys 30 days, starting when the trial ends.
+    assert 29 <= (grant.expiration - invite_ends).days <= 30
+
+
 # --- active Stripe subscription -> customer balance credit ---
 
 

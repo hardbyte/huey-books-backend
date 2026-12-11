@@ -188,6 +188,7 @@ async def test_create_contribution_session_builds_expected_params(monkeypatch):
     assert captured["metadata"]["kind"] == "school_contribution"
     assert captured["metadata"]["wriveted_school_id"] == str(school.wriveted_identifier)
     assert "{CHECKOUT_SESSION_ID}" in captured["success_url"]
+    assert "allow_promotion_codes" not in captured
 
 
 @pytest.mark.asyncio
