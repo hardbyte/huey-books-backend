@@ -59,30 +59,10 @@ def _subscription(d: dict) -> str:
     )
 
 
-def _reading_feedback(d: dict) -> str:
-    supporter = escape(str(d.get("supporter_name") or "there"))
-    reader = escape(str(d.get("reader_name") or "your reader"))
-    book = escape(str(d.get("book_title") or "a book"))
-    emoji = escape(str(d.get("emoji") or ""))
-    descriptor = escape(str(d.get("descriptor") or ""))
-    url = d.get("encoded_url")
-    cta = _button(url, "See their reading") if url else ""
-    return _shell(
-        f"<h2>{reader} has done some reading! {emoji}</h2>"
-        f"<p>Hi {supporter},</p>"
-        f"<p>{reader} just logged some reading of <strong>{book}</strong>"
-        + (f" and found it {descriptor}." if descriptor else ".")
-        + "</p>"
-        + cta
-        + "<p>Happy reading,<br>The Huey Books team</p>"
-    )
-
-
 # Maps the legacy SendGrid dynamic-template ids to their HTML renderers.
 _RENDERERS: dict[str, Callable[[dict], str]] = {
     "d-3655b189b9a8427d99fe02cf7e7f3fd9": _welcome,
     "d-fa829ecc76fc4e37ab4819abb6e0d188": _subscription,
-    "d-841938d74d9142509af934005ad6e3ed": _reading_feedback,
 }
 
 

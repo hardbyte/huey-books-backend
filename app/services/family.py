@@ -112,8 +112,9 @@ async def update_child(
 async def delete_child(session: AsyncSession, actor: User, child_id: UUID) -> None:
     """Hard-delete a child and everything recorded about them.
 
-    That covers their reading log and timeline events, the encouragement
-    supporters sent for those logs, their reading activity and their supporter
+    That covers their reading log and timeline events, the cheers supporters
+    sent for those logs (by foreign key), encouragement events left by the
+    retired feedback endpoint, their reading activity and their supporter
     links. Their collection and booklists go with the user row.
     """
     child = await get_child(session, actor, child_id)

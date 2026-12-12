@@ -38,7 +38,6 @@ dependencies = [
     "slack-sdk>=3.19.5,<4",
     "alembic-utils>=0.8.1,<0.9",
     "phonenumbers>=8.13.6,<9",
-    "twilio>=9.0,<10",
     "xmltodict>=0.13.0,<1.1",
     "isbnlib>=3.10.13,<4",
     "openai>=1.58,<3",

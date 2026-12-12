@@ -596,42 +596,6 @@ class EmailNotificationService:
             user_id=user_id,
         )
 
-    async def send_reading_feedback_email(
-        self,
-        db: AsyncSession,
-        supporter_email: str,
-        supporter_name: str,
-        reader_name: str,
-        book_title: str,
-        emoji: str,
-        descriptor: str,
-        feedback_url: str,
-        user_id: str,
-    ) -> None:
-        """Send reading feedback notification to supporters."""
-        email_data = SendGridEmailData(
-            from_email="orders@hueybooks.com",
-            from_name="Huey Books",
-            to_emails=[supporter_email],
-            subject=f"{reader_name} has done some reading!",
-            template_id="d-841938d74d9142509af934005ad6e3ed",  # Reading feedback template
-            template_data={
-                "supporter_name": supporter_name,
-                "reader_name": reader_name,
-                "book_title": book_title,
-                "emoji": emoji,
-                "descriptor": descriptor,
-                "feedback_url": feedback_url,
-            },
-        )
-
-        await self.send_email_via_outbox(
-            db=db,
-            email_data=email_data,
-            email_type=EmailType.NOTIFICATION,
-            user_id=user_id,
-        )
-
 
 # Factory function for dependency injection
 def create_email_notification_service() -> EmailNotificationService:

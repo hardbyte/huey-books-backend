@@ -390,34 +390,6 @@ class TestEmailNotificationConvenienceMethods:
         assert email_data["template_id"] == "d-fa829ecc76fc4e37ab4819abb6e0d188"
         assert email_data["template_data"]["checkout_session_id"] == "cs_test123"
 
-    @pytest.mark.asyncio
-    async def test_send_reading_feedback_email(self, service):
-        """Test reading feedback email convenience method."""
-        mock_db = AsyncMock()
-        reader_id = str(uuid4())
-
-        await service.send_reading_feedback_email(
-            db=mock_db,
-            supporter_email="parent@example.com",
-            supporter_name="Parent Name",
-            reader_name="Child Name",
-            book_title="Great Book",
-            emoji="😊",
-            descriptor="Amazing",
-            feedback_url="https://example.com/feedback",
-            user_id=reader_id,
-        )
-
-        service.event_outbox_service.publish_event.assert_called_once()
-        call_args = service.event_outbox_service.publish_event.call_args
-
-        payload = call_args[1]["payload"]
-        assert payload["email_type"] == "notification"
-
-        email_data = payload["email_data"]
-        assert email_data["subject"] == "Child Name has done some reading!"
-        assert email_data["template_id"] == "d-841938d74d9142509af934005ad6e3ed"
-
 
 class TestEmailNotificationConvenienceFunctions:
     """Test the convenience functions for backward compatibility."""

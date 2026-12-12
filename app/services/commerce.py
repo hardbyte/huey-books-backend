@@ -11,7 +11,6 @@ from python_http_client.exceptions import NotFoundError
 from sendgrid import SendGridAPIClient
 from sqlalchemy.orm import Session
 from structlog import get_logger
-from twilio.rest import Client as TwilioClient
 
 from app import crud
 from app.config import get_settings
@@ -32,10 +31,6 @@ config = get_settings()
 
 def get_sendgrid_api() -> SendGridAPIClient:
     return SendGridAPIClient(config.SENDGRID_API_KEY)
-
-
-def get_twilio_client() -> TwilioClient:
-    return TwilioClient(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
 
 
 def get_sendgrid_custom_field_id_from_name(

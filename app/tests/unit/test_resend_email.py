@@ -11,7 +11,6 @@ from app.services.email_templates import render_email_template
 
 WELCOME_ID = "d-3655b189b9a8427d99fe02cf7e7f3fd9"
 SUBSCRIPTION_ID = "d-fa829ecc76fc4e37ab4819abb6e0d188"
-FEEDBACK_ID = "d-841938d74d9142509af934005ad6e3ed"
 
 
 def _service() -> EmailNotificationService:
@@ -24,17 +23,6 @@ def _service() -> EmailNotificationService:
 def test_render_known_templates_return_html():
     assert "Welcome to Huey Books" in render_email_template(WELCOME_ID, {"name": "Sam"})
     assert "Membership" in render_email_template(SUBSCRIPTION_ID, {"name": "Sam"})
-    fb = render_email_template(
-        FEEDBACK_ID,
-        {
-            "supporter_name": "Sam",
-            "reader_name": "Alex",
-            "book_title": "Matilda",
-            "encoded_url": "https://hueybooks.com/reader-feedback/?t=abc",
-        },
-    )
-    assert "Alex" in fb and "Matilda" in fb
-    assert "https://hueybooks.com/reader-feedback/?t=abc" in fb  # CTA link present
 
 
 def test_render_escapes_untrusted_values():

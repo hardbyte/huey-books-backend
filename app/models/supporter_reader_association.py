@@ -1,7 +1,8 @@
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
-from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -43,6 +44,11 @@ class SupporterReaderAssociation(Base):
     allow_email: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+
+    # Reading alerts are sent at most once a day per supporter and child.
+    last_alerted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # A parent can limit a supporter to ready-made messages and emoji.
     allow_free_text: Mapped[bool] = mapped_column(

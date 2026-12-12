@@ -12,8 +12,9 @@ emailed when the child logs reading and can send encouragement back.
 |---|---|
 | `parents`, `public_readers` | The parent and children (joined-table user inheritance) |
 | `supporter_invitations` | Emailed invitations: hashed single-use token, 14-day expiry, the supporter's name and the nickname the child knows them by |
-| `supporter_reader_association` | An accepted supporter link: nickname, `is_active` (paused when false), `allow_free_text`, alert channels |
+| `supporter_reader_association` | An accepted supporter link: nickname, `is_active` (paused by the parent when false), `allow_free_text`, `allow_email` (paused by the supporter when false), `last_alerted_at` |
 | `events` titled `Reader timeline event: Reading logged` | The child's reading log; the outbox turns each into a `CollectionItemActivity` and supporter alerts |
+| `supporter_reactions` | A cheer: one per supporter per reading log, an emoji key, an optional note of up to 280 characters, and when the child saw it |
 
 ## API
 
@@ -28,11 +29,31 @@ children; another account's child id returns 404.
 | `DELETE /v1/family/children/{id}/supporter-invitations/{invitation_id}` | Withdraw a pending invitation |
 | `PATCH/DELETE /v1/family/children/{id}/supporters/{supporter_id}` | Pause, limit to ready-made messages, rename or remove a supporter |
 | `POST /v1/supporter-invitations/preview`, `/accept` | No sign-in: the emailed token, sent in the body, is the credential |
+| `GET /v1/family/children/{id}/cheers`, `POST .../cheers/seen`, `DELETE .../cheers/{cheer_id}` | The cheers a child received; mark them seen; remove one |
+| `POST /v1/cheers/preview`, `POST /v1/cheers` | No sign-in: show the reading a cheer link is for, then send the cheer |
+| `POST /v1/cheers/email-preferences` | No sign-in: pause, resume or stop supporting, from the email footer |
+| `POST /v1/cheers/unsubscribe?t=` | RFC 8058 one-click unsubscribe from the mail client; pauses the emails |
 
 Accepting links the invited address to the child. A new address becomes a
 `Supporter` account; an address that already has an account is linked to it
 without changing it or signing anyone in, and the response is the same either
 way.
+
+## Cheers
+
+When a reading log is processed, each active supporter with emails on gets an
+alert, at most one a day (`last_alerted_at`). The alert's emoji buttons and
+"write a note" link open the cheer page with a signed token
+(`app/services/signed_links.py`) that names one supporter and one reading log
+and lasts 14 days; the footer links carry a separate 180-day token that can
+only change that supporter's emails for that child. These tokens are not
+access tokens: they can't sign anyone in, so a forwarded email exposes nothing
+else. The cheer is sent only when the supporter taps Send on the page.
+
+A cheer emails the parent with exactly what was sent. A supporter limited to
+ready-made messages can only send one of `READY_MESSAGES` in
+`app/services/cheers.py`. Emoji travel as keys such as `star_struck`, never as
+raw characters.
 
 ## Privacy rules
 
@@ -41,7 +62,7 @@ way.
 - The parent decides who is a supporter, can pause or remove one at once, and
   sees every message.
 - Deleting a child hard-deletes their profile, reading log and timeline events,
-  the encouragement sent for those logs, their reading activity and their
+  the cheers sent for those logs, their reading activity and their
   supporter links and invitations.
 
 ## Emails
