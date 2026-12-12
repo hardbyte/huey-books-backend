@@ -100,6 +100,10 @@ def test_parent_adds_edits_and_caps_children(client, parent):
         "age": 6,
         "reading_ability": "SPOT",
     }
+    # The rest of the API reads the level in its stored list form.
+    detail = client.get(f"/v1/user/{max_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["huey_attributes"]["reading_ability"] == ["SPOT"]
 
     for name in ("Kit", "Lou"):
         assert (

@@ -11,6 +11,7 @@ from app.api.common.workspace_errors import WorkspaceRoute
 from app.api.dependencies.async_db_dep import DBSessionDep
 from app.api.dependencies.security import get_current_active_user
 from app.models.user import User
+from app.schemas.recommendations import ReadingAbilityKey
 from app.services import family
 
 router = APIRouter(tags=["Family"], route_class=WorkspaceRoute)
@@ -22,13 +23,13 @@ Name = Annotated[str, Field(min_length=1, max_length=60)]
 class ChildIn(BaseModel):
     name: Name
     age: Optional[int] = Field(None, ge=2, le=18)
-    reading_ability: Optional[str] = Field(None, max_length=50)
+    reading_ability: Optional[ReadingAbilityKey] = None
 
 
 class ChildUpdate(BaseModel):
     name: Optional[Name] = None
     age: Optional[int] = Field(None, ge=2, le=18)
-    reading_ability: Optional[str] = Field(None, max_length=50)
+    reading_ability: Optional[ReadingAbilityKey] = None
 
 
 class ChildOut(BaseModel):
@@ -44,7 +45,7 @@ def _child_out(child) -> ChildOut:
         id=child.id,
         name=child.first_name or child.name,
         age=attributes.get("age"),
-        reading_ability=attributes.get("reading_ability"),
+        reading_ability=family.reading_ability_of(child),
     )
 
 

@@ -67,6 +67,18 @@ async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> Publi
     return child
 
 
+def _stored_reading_ability(level: str | None) -> list[str] | None:
+    """Readers store levels as a list (see HueyAttributes); a family picks one."""
+    return [getattr(level, "value", level)] if level else None
+
+
+def reading_ability_of(child: PublicReader) -> str | None:
+    stored = (child.huey_attributes or {}).get("reading_ability")
+    if isinstance(stored, list):
+        return stored[0] if stored else None
+    return stored
+
+
 async def add_child(
     session: AsyncSession,
     actor: User,
@@ -76,6 +88,8 @@ async def add_child(
     reading_ability: str | None,
 ) -> PublicReader:
     _require_parent(actor)
+    # Holding the parent's row serialises concurrent adds against the cap.
+    await session.execute(select(User.id).where(User.id == actor.id).with_for_update())
     count = await session.scalar(
         select(func.count()).where(PublicReader.parent_id == actor.id)
     )
@@ -85,7 +99,10 @@ async def add_child(
         name=name,
         first_name=name,
         parent_id=actor.id,
-        huey_attributes={"age": age, "reading_ability": reading_ability},
+        huey_attributes={
+            "age": age,
+            "reading_ability": _stored_reading_ability(reading_ability),
+        },
     )
     session.add(child)
     await session.commit()
@@ -100,9 +117,12 @@ async def update_child(
     if "name" in changes:
         child.name = child.first_name = changes["name"]
     attributes = dict(child.huey_attributes or {})
-    for key in ("age", "reading_ability"):
-        if key in changes:
-            attributes[key] = changes[key]
+    if "age" in changes:
+        attributes["age"] = changes["age"]
+    if "reading_ability" in changes:
+        attributes["reading_ability"] = _stored_reading_ability(
+            changes["reading_ability"]
+        )
     child.huey_attributes = attributes
     await session.commit()
     await session.refresh(child)
