@@ -6,7 +6,7 @@ import json
 import statistics
 from pathlib import Path
 
-from run_benchmark import percentile
+from run_benchmark import percentile, statements
 
 
 def main() -> None:
@@ -28,20 +28,8 @@ def main() -> None:
     assert not any("error" in row for row in rows), (
         "SQL failures must be resolved or explicitly reported"
     )
-    expected_engines = [
-        "legacy_fts",
-        "fts_plain",
-        "fts_weighted",
-        "fts_weighted_popularity",
-        "trgm_substring",
-        "trgm_fuzzy",
-        "bm25_index",
-        "bm25_exact",
-        "bm25_fts_prefilter",
-        "trgm_content_substring",
-        "trgm_content_fuzzy",
-        "trgm_title_knn",
-    ]
+    # Every engine the benchmark runs for a non-ISBN query; ISBN cases add isbn_exact.
+    expected_engines = list(statements(None, "query"))
     expected = {
         (q["id"], s["name"], e)
         for q in suite["queries"]
