@@ -1,15 +1,14 @@
 from fastapi import Depends, HTTPException, Path
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette import status
 
 from app import crud
 from app.api.dependencies.security import get_current_active_user
 from app.db.session import get_session
-from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User
 from app.permissions import Permission
 from app.repositories.event_repository import event_repository
+from app.repositories.supporter_repository import get_active_link
 
 
 def get_event_by_id(
@@ -32,15 +31,7 @@ def get_and_validate_reading_log_event_by_id(
 
     reader = crud.user.get_or_404(db=session, id=event.user_id)
 
-    # check if the supporter is -actively- associated with the reader
-    exists_stmt = (
-        select(SupporterReaderAssociation)
-        .where(SupporterReaderAssociation.reader_id == reader.id)
-        .where(SupporterReaderAssociation.supporter_id == supporter.id)
-        .where(SupporterReaderAssociation.is_active is True)
-        .exists()
-    )
-    if not session.scalar(select(True).where(exists_stmt)):
+    if get_active_link(session, supporter_id=supporter.id, reader_id=reader.id) is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Supporter not currently associated with reader",
@@ -51,7 +42,7 @@ def get_and_validate_reading_log_event_by_id(
         session,
         query_string="Supporter encouragement: Reading feedback sent",
         user=supporter,
-        info_jsonpath_match=f'($.event_id == "{event.id}")',
+        info_jsonpath_match=f'($.targeted_event_id == "{event.id}")',
     ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -24,6 +24,7 @@ from app.db.session import get_session
 from app.models import ServiceAccount, ServiceAccountType, User
 from app.models.user import UserAccountType
 from app.repositories.service_account_repository import service_account_repository
+from app.repositories.supporter_repository import active_supported_reader_ids
 from app.services.security import (
     TokenPayload,
     create_access_token,
@@ -32,6 +33,15 @@ from app.services.security import (
 
 settings = get_settings()
 logger = get_logger()
+
+# Supporter links live in their own table rather than on the user, so they are
+# looked up here with the request's session. School-side account types never
+# hold supporter links, which keeps the extra query off the hot school paths.
+_SUPPORTER_CAPABLE_TYPES = (
+    UserAccountType.SUPPORTER,
+    UserAccountType.PARENT,
+    UserAccountType.PUBLIC,
+)
 
 auth_scheme = OAuth2PasswordBearer(tokenUrl="/auth/access-token")
 
@@ -272,6 +282,11 @@ async def get_active_principals(
         # list of principals.
         # i.e. a student will have calculated principals of a user, a reader, and a student
         principals.extend(await user.get_principals())
+        if user.type in _SUPPORTER_CAPABLE_TYPES:
+            principals.extend(
+                f"supporter:{reader_id}"
+                for reader_id in active_supported_reader_ids(db, user.id)
+            )
         if (
             user.type in (UserAccountType.EDUCATOR, UserAccountType.SCHOOL_ADMIN)
             and getattr(user, "school_id", None) is None

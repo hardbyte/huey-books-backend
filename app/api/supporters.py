@@ -7,8 +7,8 @@ from app.api.dependencies.events import get_and_validate_reading_log_event_by_id
 from app.api.dependencies.security import get_current_active_user
 from app.db.session import get_session
 from app.models.event import Event, EventLevel
-from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User
+from app.repositories.supporter_repository import get_active_link
 from app.schemas.events.event_detail import EventDetail
 from app.schemas.feedback import ReadingLogEventDetail, ReadingLogEventFeedback
 
@@ -31,9 +31,9 @@ async def get_reading_log_event_for_support(
         db=session, collection_item_id=event.info.get("collection_item_id")
     )
 
-    reader_association = supporter.supportee_associations.filter(
-        SupporterReaderAssociation.reader_id == reader.id
-    ).first()
+    reader_association = get_active_link(
+        session, supporter_id=supporter.id, reader_id=reader.id
+    )
 
     return ReadingLogEventDetail(
         reader_name=reader.name,
@@ -51,7 +51,7 @@ async def submit_reader_feedback(
     supporter: User = Depends(get_current_active_user),
     session: Session = Depends(get_session),
 ):
-    info = feedback.dict()
+    info = feedback.model_dump(mode="json")
     info["supporter_id"] = str(supporter.id)
     info["targeted_event_id"] = str(event.id)
     crud.event.create(
@@ -68,9 +68,9 @@ async def submit_reader_feedback(
         db=session, collection_item_id=event.info.get("collection_item_id")
     )
 
-    reader_association = supporter.supportee_associations.filter(
-        SupporterReaderAssociation.reader_id == event.user.id
-    ).first()
+    reader_association = get_active_link(
+        session, supporter_id=supporter.id, reader_id=event.user.id
+    )
 
     return crud.event.create(
         session,
@@ -86,7 +86,7 @@ async def submit_reader_feedback(
                 "message": f"For reading {item.get_display_title()}",
             },
             "notification_body_text": feedback.comment,
-            "notification_body_image": feedback.gif_url,
+            "notification_body_image": str(feedback.gif_url),
             "notification_from_name": reader_association.supporter_nickname,
         },
         account=event.user,

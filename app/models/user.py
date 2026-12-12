@@ -120,13 +120,9 @@ class User(Base):
     )
 
     async def get_principals(self) -> List[str]:
-        principals = [f"user:{self.id}"]
-
-        # for association in await self.awaitable_attrs.supportee_associations:
-        #     if association.is_active:
-        #         principals.append(f"supporter:{association.reader_id}")
-
-        return principals
+        # supporter:{reader-id} principals are added by get_active_principals,
+        # which has a session to look up the supporter links.
+        return [f"user:{self.id}"]
 
     def __acl__(self) -> List[tuple[Any, str, Any]]:
         """defines who can do what to the instance

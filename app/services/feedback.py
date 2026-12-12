@@ -1,3 +1,4 @@
+from typing import Iterable
 from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
@@ -9,6 +10,7 @@ from app.models.collection_item import CollectionItem
 from app.models.event import Event, EventLevel
 from app.models.reader import Reader
 from app.models.supporter import Supporter
+from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User
 from app.schemas.events.special_events import ReadingLogEvent
 from app.schemas.feedback import SendSmsPayload
@@ -103,6 +105,17 @@ def process_reader_feedback_alert_sms(
     )
 
 
+def alertable_supporter_links(
+    links: Iterable[SupporterReaderAssociation],
+) -> list[SupporterReaderAssociation]:
+    """Active links whose supporter accepts at least one alert channel."""
+    return [
+        link
+        for link in links
+        if link.is_active and (link.allow_email or link.allow_phone)
+    ]
+
+
 def process_reader_feedback_alerts(
     session: Session,
     reader: Reader,
@@ -110,11 +123,7 @@ def process_reader_feedback_alerts(
     event: Event,
     log_data: ReadingLogEvent,
 ):
-    active_associations = [
-        association
-        for association in reader.supporter_associations
-        if association.is_active and association.allow_email or association.allow_phone
-    ]
+    active_associations = alertable_supporter_links(reader.supporter_associations)
     logger.info(
         f"About to alert {len(active_associations)} Supporters",
         reader=reader,
