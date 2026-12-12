@@ -43,3 +43,8 @@ class SupporterReaderAssociation(Base):
     allow_email: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+
+    # A parent can limit a supporter to ready-made messages and emoji.
+    allow_free_text: Mapped[bool] = mapped_column(
+        Boolean(), nullable=False, default=True, server_default="true"
+    )

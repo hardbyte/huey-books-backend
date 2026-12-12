@@ -397,6 +397,8 @@ class EmailNotificationService:
             "subject": data.get("subject") or "",
             "html": html,
         }
+        if text := data.get("text_content"):
+            payload["text"] = text
         if reply_to := data.get("reply_to"):
             payload["reply_to"] = reply_to
         if headers := data.get("headers"):
