@@ -8,6 +8,13 @@ remains in force until explicitly superseded.
 
 ## Recommendation
 
+Keep the running cost small. Analytics must fit
+inside services we already pay for: the Cloud SQL primary, Cloud Run, Cloud Logging
+and Cloud Monitoring within their free allotments. New collection is justified by a
+question we need answered now, not by future reporting needs. When a design needs a
+new always-on service, a new storage tier or a recurring job, prefer the cheaper
+answer: a bounded query, a log-based metric or no metric.
+
 Use OpenTelemetry APIs and semantic conventions as the instrumentation contract,
 with Google Cloud as the managed observability backend. The
 [observability architecture](observability-architecture.md) defines signal mapping,
@@ -24,10 +31,10 @@ decisions live here; neither document implies that proposed collection is deploy
 - **Business facts:** authoritative transactional records for payments, imports,
   permissions and accepted feedback. Retain existing domain records and outbox
   guarantees; do not reconstruct these facts from sampled logs or browser events.
-- **Reporting:** retain bounded PostgreSQL queries for current school Insights.
-  Add daily aggregates only when measurements justify them. Use a scheduled
-  DuckDB job over private Parquet when multiple analyses can reuse a restricted
-  extract without repeatedly scanning the primary database.
+- **Reporting:** bounded PostgreSQL queries for staff reports and school Insights.
+  Add daily aggregates only when measured dashboard load affects chat latency or
+  database CPU/I/O. An extract pipeline (Parquet with a scheduled DuckDB job) is
+  not planned; see [Storage and reporting architecture](#storage-and-reporting-architecture).
 
 Do not introduce an always-on BI server, a message broker, a warehouse or a
 third-party child-tracking SDK for this work. The next investment is consistent
@@ -205,15 +212,11 @@ not chat functionality. Sensitive-header redaction also covers cached old client
 ## Storage and reporting architecture
 
 ```text
-Requests/jobs ───────────────→ OTel signals → Google observability
-Browser observations ───────→ typed ingestion → OTel metrics / allowed events
+Requests/jobs ───────────────→ structured logs, sampled traces → Google observability
+Browser observations ───────→ typed ingestion → log-based metrics / allowed events
 Committed business facts ───→ PostgreSQL / existing reliable outbox
                                        │
-                         optional bounded daily extraction
-                                       ↓
-                    private Parquet → scheduled DuckDB job
-                                       ↓
-                          versioned reporting aggregates
+                              bounded report queries
                                        ↓
                       authorized staff / educator reports
 ```
@@ -241,7 +244,9 @@ organisation/site authorization on every read. No raw bucket access, arbitrary
 SQL, session drill-down or cross-school breakdowns for educators.
 
 Current bounded live queries remain appropriate for current collection health
-and operational Insights. Durable history is optional and needs its own approval:
+and operational Insights. Durable history is optional and needs its own approval.
+Steps 2–4 below are a deferred option, not the planned direction: only consider
+them when a measured need outweighs the added job, storage and maintenance cost.
 
 1. Publish daily PostgreSQL aggregates when repeated dashboard scans materially
    affect chat latency or database CPU/I/O. This lowers read cost, but aggregation
@@ -360,10 +365,11 @@ complimentary and inactive customers without redefining usage around billing.
 4. After retention/budget approval, shadow a daily aggregation job against existing
    Insights. Test retries, old resumed sessions, deletions, changing site membership,
    UTC boundaries and suppression. Publish only after parity is understood.
-5. Add Parquet/DuckDB only after a measured prototype demonstrates useful retained
-   analysis or lower total primary load at an acceptable operating cost. Preserve
-   the educator interface rather than coupling it to an analytical engine.
+5. Parquet/DuckDB is deferred. Revisit it only if a measured prototype shows useful
+   retained analysis or lower total primary load that justifies its operating cost.
+   Preserve the educator interface rather than coupling it to an analytical engine.
 
 Review gates: retention/deletion policy and budget require product-owner approval;
 metric contracts, privacy tests and load measurements require engineering review.
 This architecture defines the direction, not permission to ship all five stages at once.
+Each stage must keep the monthly analytics cost within the agreed budget.
