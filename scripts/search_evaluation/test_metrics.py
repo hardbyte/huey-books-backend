@@ -1,6 +1,6 @@
 import unittest
 
-from run_benchmark import metrics, percentile
+from run_benchmark import metrics, percentile, statements
 
 
 class MetricTests(unittest.TestCase):
@@ -29,3 +29,10 @@ class MetricTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineSetTests(unittest.TestCase):
+    def test_isbn_lookup_only_runs_for_isbn_shaped_queries(self):
+        self.assertNotIn("isbn_exact", statements(None, "query"))
+        self.assertIn("isbn_exact", statements(None, "9780000000000"))
+        self.assertIn("bm25_fts_popularity", statements(None, "query"))
