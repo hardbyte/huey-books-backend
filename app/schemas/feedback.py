@@ -32,8 +32,8 @@ class ReadingLogEventDetail(BaseModel):
     emoji: str
     descriptor: str
     timestamp: datetime
-    finished: bool
-    stopped: bool
+    finished: bool = False
+    stopped: bool = False
 
 
 class ReadingLogEventFeedback(BaseModel):
