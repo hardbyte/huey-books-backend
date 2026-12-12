@@ -408,7 +408,7 @@ class TestCircuitBreakerIntegration:
     @pytest.mark.asyncio
     async def test_circuit_breaker_with_webhook_simulation(self):
         """Test circuit breaker protecting webhook calls."""
-        import aiohttp
+        import httpx
 
         # Create circuit breaker with lower failure threshold for testing
         config = CircuitBreakerConfig(failure_threshold=3, fallback_enabled=True)
@@ -418,7 +418,7 @@ class TestCircuitBreakerIntegration:
         async def mock_webhook_call(url, should_fail=False):
             """Simulate a webhook call."""
             if should_fail:
-                raise aiohttp.ClientError("Connection failed")
+                raise httpx.ConnectError("Connection failed")
             return {"status": "success", "data": "webhook response"}
 
         # Test successful webhook calls
@@ -427,7 +427,7 @@ class TestCircuitBreakerIntegration:
 
         # Test webhook failures leading to circuit opening
         for _ in range(3):  # Default failure threshold
-            with pytest.raises(aiohttp.ClientError):
+            with pytest.raises(httpx.ConnectError):
                 await cb.call(mock_webhook_call, "https://api.example.com", True)
 
         assert cb.stats.state == CircuitBreakerState.OPEN
