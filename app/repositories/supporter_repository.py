@@ -18,15 +18,3 @@ def active_supported_reader_ids(db: Session, supporter_id: UUID) -> list[UUID]:
             )
         )
     )
-
-
-def get_active_link(
-    db: Session, *, supporter_id: UUID, reader_id: UUID
-) -> SupporterReaderAssociation | None:
-    return db.scalar(
-        select(SupporterReaderAssociation).where(
-            SupporterReaderAssociation.supporter_id == supporter_id,
-            SupporterReaderAssociation.reader_id == reader_id,
-            SupporterReaderAssociation.is_active.is_(True),
-        )
-    )

@@ -38,7 +38,8 @@ from app.api.schools import public_router as school_router_public
 from app.api.schools import router as school_router
 from app.api.search import router as search_router
 from app.api.service_accounts import router as service_account_router
-from app.api.supporters import router as supporter_router
+from app.api.cheers import router as cheers_router
+from app.api.family import router as family_router
 from app.api.users import router as user_router
 from app.api.version import router as version_router
 from app.api.view_as import router as view_as_router
@@ -85,7 +86,8 @@ api_router.include_router(people_router)
 api_router.include_router(school_router)
 api_router.include_router(school_router_public)
 api_router.include_router(service_account_router)
-api_router.include_router(supporter_router)
+api_router.include_router(cheers_router)
+api_router.include_router(family_router)
 api_router.include_router(version_router)
 api_router.include_router(work_router)
 api_router.include_router(recommendations_router)

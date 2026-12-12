@@ -8,7 +8,6 @@ from pydantic_settings import BaseSettings
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from structlog import get_logger
-from twilio.rest import Client as TwilioClient
 
 from app.api.dependencies.async_db_dep import DBSessionDep
 
@@ -25,11 +24,10 @@ from app.models.school_billing import (
 from app.models.subscription import Subscription
 from app.repositories.chat_repository import chat_repo
 from app.repositories.work_repository import work_repository
-from app.schemas.feedback import SendEmailPayload, SendSmsPayload
+from app.schemas.feedback import SendEmailPayload
 from app.schemas.users.huey_attributes import HueyAttributes
 from app.services import search
 from app.services.booklists import generate_reading_pathway_lists
-from app.services.commerce import get_twilio_client
 from app.services.email_notification import (
     EmailType,
     send_email_reliable_sync,
@@ -252,15 +250,6 @@ def handle_send_email(
     session.commit()
     trigger_email_delivery()
     return {"msg": "Email queued for reliable delivery"}
-
-
-@router.post("/send-sms")
-def handle_send_sms(
-    data: SendSmsPayload,
-    client: TwilioClient = Depends(get_twilio_client),
-):
-    logger.info("Internal API sending sms", data=data)
-    return client.messages.create(**data)
 
 
 @router.post("/hydrate-bulk")

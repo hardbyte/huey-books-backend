@@ -15,6 +15,7 @@ from app.models.booklist import ListType
 from app.models.collection_item import CollectionItem
 from app.models.collection_item_activity import CollectionItemReadStatus
 from app.models.event import EventLevel, EventSlackChannel
+from app.models.reader import Reader
 from app.models.service_account import ServiceAccount
 from app.models.user import User, UserAccountType
 from app.repositories.booklist_repository import booklist_repository
@@ -32,8 +33,7 @@ from app.schemas.booklist import (
 from app.schemas.collection import CollectionItemActivityBase
 from app.schemas.events.huey_events import HueyBookReviewedInfo
 from app.schemas.events.special_events import ReadingLogEvent
-from app.schemas.feedback import ReadingLogEventFeedback
-from app.services.feedback import process_reader_feedback_alerts
+from app.services.cheers import alert_supporters
 
 # NOTE: Slack SDK imports removed - now handled by SlackNotificationService
 from app.services.slack_notification import send_slack_alert_reliable_sync
@@ -282,10 +282,6 @@ def process_events(event_id):
             return process_reading_logged_event(session, event)
         elif event.title == "Subscription started":
             return process_subscription_started_event(session, event)
-        # elif event.title == "Supporter encouragement: Achievement feedback sent":
-        #     # e.g. "Well done for reading 10 books this year!"
-        #     # (not for a specific reading event, but for a milestone or other automated achievement)
-        #     return process_supporter_achievement_feedback_event(session, event)
         else:
             return
 
@@ -355,7 +351,7 @@ def process_book_review_event(session: Session, event: Event):
 
 def process_reading_logged_event(session: Session, event: Event):
     """
-    Process a reading logged event, creating a CollectionItemActivity of the appropriate status, and optionally alert the reader's parent.
+    Record a reading logged event as a CollectionItemActivity and alert the reader's supporters.
     """
     logger.info("Processing reading logged event")
 
@@ -384,46 +380,17 @@ def process_reading_logged_event(session: Session, event: Event):
         db=session, collection_item_id=log_data.collection_item_id
     )
 
-    if reader := crud.user.get(session, id=event.user_id):
-        process_reader_feedback_alerts(session, reader, item, event, log_data)
-
-
-def process_supporter_reading_feedback_event(session: Session, event: Event):
-    """
-    Process a supporter feedback event
-    """
-    logger.info("Processing supporter feedback event")
-
-    try:
-        feedback_data = ReadingLogEventFeedback.model_validate(event.info)
-    except ValidationError as e:
-        logger.warning("Error parsing supporter feedback event", error=e, event=event)
-        return
-
-    log_event = crud.event.get(session, id=feedback_data.event_id)
-    if log_event is None:
-        logger.warning("Log event not found", event_id=feedback_data.event_id)
-        return
-
-    item = crud.collection.get_collection_item_or_404(
-        db=session, collection_item_id=log_event.info.get("collection_item_id")
-    )
-
-    # event is good, create a "notification" event for the reader
-    crud.event.create(
-        session,
-        title="Notification: Supporter left feedback",
-        description=f"Reader {log_event.user.name} received encouragement from {event.user.name}",
-        info={
-            "title": f"{event.user.name} sent you a message!",
-            "extra": {
-                "image": item.edition.cover_url or item.info.get("cover_image"),
-                "message": f"For reading {item.edition.title or item.info.get('title')}",
-            },
-            **feedback_data.dict(),
-        },
-        account=log_event.user,
-    )
+    reader = session.get(Reader, event.user_id) if event.user_id else None
+    if reader is not None:
+        alert_supporters(
+            session,
+            reader,
+            item,
+            event,
+            emoji=log_data.emoji,
+            descriptor=log_data.descriptor,
+            finished=log_data.finished,
+        )
 
 
 def update_or_create_liked_books(

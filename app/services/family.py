@@ -1,0 +1,412 @@
+"""A parent's management of their children's profiles and supporters.
+
+A child is a first-name-only reader profile held by the parent's account.
+Supporters are adults the parent names; they join by an emailed link and can
+be paused or removed by the parent at any time.
+"""
+
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+from sqlalchemy import String, cast, delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from structlog import get_logger
+
+from app.config import get_settings
+from app.models.collection_item_activity import CollectionItemActivity
+from app.models.event import Event
+from app.models.public_reader import PublicReader
+from app.models.supporter import Supporter
+from app.models.supporter_invitation import SupporterInvitation
+from app.models.supporter_reader_association import SupporterReaderAssociation
+from app.models.user import User, UserAccountType
+from app.services.email_notification import EmailType, send_email_reliable
+from app.services.family_emails import render_supporter_invitation
+from app.services.workspace_errors import (
+    WorkspaceConflict,
+    WorkspaceForbidden,
+    WorkspaceNotFound,
+)
+
+logger = get_logger()
+
+MAX_CHILDREN = 4
+MAX_SUPPORTERS_PER_CHILD = 6
+INVITATION_VALID_FOR = timedelta(days=14)
+INVITATION_INVALID = "This invitation has expired or was already used"
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _require_parent(actor: User) -> None:
+    if actor.type != UserAccountType.PARENT:
+        raise WorkspaceForbidden("Only a parent account can manage children")
+
+
+async def list_children(session: AsyncSession, actor: User) -> list[PublicReader]:
+    _require_parent(actor)
+    return list(
+        await session.scalars(
+            select(PublicReader)
+            .where(PublicReader.parent_id == actor.id)
+            .order_by(PublicReader.created_at)
+        )
+    )
+
+
+async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> PublicReader:
+    """The parent's own child, or a 404 that doesn't say whether the id exists."""
+    _require_parent(actor)
+    child = await session.get(PublicReader, child_id)
+    if child is None or child.parent_id != actor.id:
+        raise WorkspaceNotFound("Child not found")
+    return child
+
+
+def _stored_reading_ability(level: str | None) -> list[str] | None:
+    """Readers store levels as a list (see HueyAttributes); a family picks one."""
+    return [getattr(level, "value", level)] if level else None
+
+
+def reading_ability_of(child: PublicReader) -> str | None:
+    stored = (child.huey_attributes or {}).get("reading_ability")
+    if isinstance(stored, list):
+        return stored[0] if stored else None
+    return stored
+
+
+async def add_child(
+    session: AsyncSession,
+    actor: User,
+    *,
+    name: str,
+    age: int | None,
+    reading_ability: str | None,
+) -> PublicReader:
+    _require_parent(actor)
+    # Holding the parent's row serialises concurrent adds against the cap.
+    await session.execute(select(User.id).where(User.id == actor.id).with_for_update())
+    count = await session.scalar(
+        select(func.count()).where(PublicReader.parent_id == actor.id)
+    )
+    if count >= MAX_CHILDREN:
+        raise WorkspaceConflict(f"A family can have up to {MAX_CHILDREN} children")
+    child = PublicReader(
+        name=name,
+        first_name=name,
+        parent_id=actor.id,
+        huey_attributes={
+            "age": age,
+            "reading_ability": _stored_reading_ability(reading_ability),
+        },
+    )
+    session.add(child)
+    await session.commit()
+    await session.refresh(child)
+    return child
+
+
+async def update_child(
+    session: AsyncSession, actor: User, child_id: UUID, changes: dict
+) -> PublicReader:
+    child = await get_child(session, actor, child_id)
+    if "name" in changes:
+        child.name = child.first_name = changes["name"]
+    attributes = dict(child.huey_attributes or {})
+    if "age" in changes:
+        attributes["age"] = changes["age"]
+    if "reading_ability" in changes:
+        attributes["reading_ability"] = _stored_reading_ability(
+            changes["reading_ability"]
+        )
+    child.huey_attributes = attributes
+    await session.commit()
+    await session.refresh(child)
+    return child
+
+
+async def delete_child(session: AsyncSession, actor: User, child_id: UUID) -> None:
+    """Hard-delete a child and everything recorded about them.
+
+    That covers their reading log and timeline events, the cheers supporters
+    sent for those logs (by foreign key), encouragement events left by the
+    retired feedback endpoint, their reading activity and their supporter
+    links. Their collection and booklists go with the user row.
+    """
+    child = await get_child(session, actor, child_id)
+    child_event_ids = select(Event.id).where(Event.user_id == child.id)
+    await session.execute(
+        delete(Event).where(
+            Event.info["targeted_event_id"].astext.in_(
+                select(cast(Event.id, String)).where(Event.user_id == child.id)
+            )
+        )
+    )
+    await session.execute(delete(Event).where(Event.id.in_(child_event_ids)))
+    await session.execute(
+        delete(CollectionItemActivity).where(
+            CollectionItemActivity.reader_id == child.id
+        )
+    )
+    await session.execute(
+        delete(SupporterReaderAssociation).where(
+            SupporterReaderAssociation.reader_id == child.id
+        )
+    )
+    await session.delete(child)
+    await session.commit()
+    logger.info("Parent deleted a child profile", parent_id=str(actor.id))
+
+
+async def list_supporters(
+    session: AsyncSession, actor: User, child_id: UUID
+) -> tuple[list[tuple[SupporterReaderAssociation, User]], list[SupporterInvitation]]:
+    child = await get_child(session, actor, child_id)
+    links = (
+        await session.execute(
+            select(SupporterReaderAssociation, User)
+            .join(User, User.id == SupporterReaderAssociation.supporter_id)
+            .where(SupporterReaderAssociation.reader_id == child.id)
+            .order_by(User.name)
+        )
+    ).all()
+    pending = list(
+        await session.scalars(
+            select(SupporterInvitation)
+            .where(
+                SupporterInvitation.reader_id == child.id,
+                SupporterInvitation.accepted_at.is_(None),
+                SupporterInvitation.revoked_at.is_(None),
+                SupporterInvitation.expires_at > datetime.now(timezone.utc),
+            )
+            .order_by(SupporterInvitation.created_at)
+        )
+    )
+    return [tuple(row) for row in links], pending
+
+
+async def invite_supporter(
+    session: AsyncSession,
+    actor: User,
+    child_id: UUID,
+    *,
+    name: str,
+    email: str,
+    nickname: str,
+) -> SupporterInvitation:
+    """Email a link that lets the named person cheer on this child.
+
+    Resending to the same address replaces the earlier link.
+    """
+    child = await get_child(session, actor, child_id)
+    # Serialise invitations for this child so the cap holds under concurrency.
+    await session.execute(
+        select(PublicReader.id).where(PublicReader.id == child.id).with_for_update()
+    )
+    email = email.strip().lower()
+    now = datetime.now(timezone.utc)
+
+    await session.execute(
+        update(SupporterInvitation)
+        .where(
+            SupporterInvitation.reader_id == child.id,
+            SupporterInvitation.email == email,
+            SupporterInvitation.accepted_at.is_(None),
+            SupporterInvitation.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    linked = await session.scalar(
+        select(func.count()).where(SupporterReaderAssociation.reader_id == child.id)
+    )
+    pending = await session.scalar(
+        select(func.count()).where(
+            SupporterInvitation.reader_id == child.id,
+            SupporterInvitation.accepted_at.is_(None),
+            SupporterInvitation.revoked_at.is_(None),
+            SupporterInvitation.expires_at > now,
+        )
+    )
+    if linked + pending >= MAX_SUPPORTERS_PER_CHILD:
+        raise WorkspaceConflict(
+            f"A child can have up to {MAX_SUPPORTERS_PER_CHILD} supporters"
+        )
+
+    token = secrets.token_urlsafe(32)
+    invitation = SupporterInvitation(
+        reader_id=child.id,
+        invited_by=actor.id,
+        email=email,
+        name=name,
+        nickname=nickname,
+        token_hash=_token_hash(token),
+        expires_at=now + INVITATION_VALID_FOR,
+    )
+    session.add(invitation)
+    await session.flush()
+
+    settings = get_settings()
+    accept_url = (
+        f"{settings.HUEY_BOOKS_APP_URL.rstrip('/')}/cheer/accept/?token={token}"
+    )
+    rendered = render_supporter_invitation(
+        supporter_name=name,
+        child_name=child.first_name or child.name,
+        nickname=nickname,
+        inviter_name=actor.name,
+        accept_url=accept_url,
+    )
+    await send_email_reliable(
+        db=session,
+        email_data={
+            "from_email": settings.BROADCAST_FROM_EMAIL,
+            "from_name": "Huey Books",
+            "to_emails": [email],
+            "subject": rendered.subject,
+            "html_content": rendered.html,
+            "text_content": rendered.text,
+        },
+        email_type=EmailType.TRANSACTIONAL,
+    )
+    await session.commit()
+    await session.refresh(invitation)
+    return invitation
+
+
+async def revoke_invitation(
+    session: AsyncSession, actor: User, child_id: UUID, invitation_id: UUID
+) -> None:
+    child = await get_child(session, actor, child_id)
+    invitation = await session.get(
+        SupporterInvitation, invitation_id, with_for_update=True
+    )
+    if (
+        invitation is None
+        or invitation.reader_id != child.id
+        or invitation.accepted_at is not None
+    ):
+        raise WorkspaceNotFound("Invitation not found")
+    invitation.revoked_at = invitation.revoked_at or datetime.now(timezone.utc)
+    await session.commit()
+
+
+async def _link(
+    session: AsyncSession, actor: User, child_id: UUID, supporter_id: UUID
+) -> SupporterReaderAssociation:
+    child = await get_child(session, actor, child_id)
+    link = await session.get(
+        SupporterReaderAssociation,
+        {"supporter_id": supporter_id, "reader_id": child.id},
+    )
+    if link is None:
+        raise WorkspaceNotFound("Supporter not found")
+    return link
+
+
+async def update_supporter(
+    session: AsyncSession,
+    actor: User,
+    child_id: UUID,
+    supporter_id: UUID,
+    changes: dict,
+) -> SupporterReaderAssociation:
+    link = await _link(session, actor, child_id, supporter_id)
+    for key in ("is_active", "allow_free_text", "supporter_nickname"):
+        if key in changes:
+            setattr(link, key, changes[key])
+    await session.commit()
+    await session.refresh(link)
+    return link
+
+
+async def remove_supporter(
+    session: AsyncSession, actor: User, child_id: UUID, supporter_id: UUID
+) -> None:
+    link = await _link(session, actor, child_id, supporter_id)
+    await session.delete(link)
+    await session.commit()
+
+
+async def _open_invitation(
+    session: AsyncSession, token: str, *, for_update: bool = False
+) -> SupporterInvitation:
+    query = select(SupporterInvitation).where(
+        SupporterInvitation.token_hash == _token_hash(token)
+    )
+    if for_update:
+        query = query.with_for_update()
+    invitation = await session.scalar(query)
+    if (
+        invitation is None
+        or invitation.revoked_at is not None
+        or invitation.expires_at <= datetime.now(timezone.utc)
+    ):
+        raise WorkspaceNotFound(INVITATION_INVALID)
+    return invitation
+
+
+async def preview_invitation(
+    session: AsyncSession, token: str
+) -> tuple[SupporterInvitation, PublicReader, User | None]:
+    """What the accept page shows before the supporter says yes."""
+    invitation = await _open_invitation(session, token)
+    child = await session.get(PublicReader, invitation.reader_id)
+    inviter = (
+        await session.get(User, invitation.invited_by)
+        if invitation.invited_by
+        else None
+    )
+    return invitation, child, inviter
+
+
+async def accept_invitation(
+    session: AsyncSession, token: str
+) -> tuple[SupporterInvitation, PublicReader]:
+    """Link the invited address to the child, creating a supporter if needed.
+
+    The emailed link proves the address, so no sign-in is needed. An address
+    that already has an account is linked to that account without signing
+    anyone in, and the response is the same either way. Accepting twice is
+    harmless.
+    """
+    invitation = await _open_invitation(session, token, for_update=True)
+    child = await session.get(PublicReader, invitation.reader_id)
+    if invitation.accepted_at is not None:
+        return invitation, child
+
+    user = await session.scalar(
+        select(User).where(func.lower(User.email) == invitation.email)
+    )
+    if user is None:
+        user = Supporter(name=invitation.name, email=invitation.email)
+        session.add(user)
+        await session.flush()
+
+    link = await session.get(
+        SupporterReaderAssociation,
+        {"supporter_id": user.id, "reader_id": child.id},
+    )
+    if link is None:
+        session.add(
+            SupporterReaderAssociation(
+                supporter_id=user.id,
+                reader_id=child.id,
+                supporter_nickname=invitation.nickname,
+                allow_email=True,
+                allow_phone=False,
+                is_active=True,
+            )
+        )
+    else:
+        link.supporter_nickname = invitation.nickname
+        link.is_active = True
+
+    invitation.accepted_at = datetime.now(timezone.utc)
+    invitation.accepted_by = user.id
+    await session.commit()
+    logger.info("Supporter invitation accepted", invitation_id=str(invitation.id))
+    return invitation, child
