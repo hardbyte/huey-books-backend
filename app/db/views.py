@@ -78,8 +78,7 @@ SELECT w.id AS work_id,
        setweight(to_tsvector('english', coalesce(w.title, '')), 'A') ||
        setweight(to_tsvector('english', coalesce(w.subtitle, '')), 'C') ||
        setweight(to_tsvector('english', coalesce(authors.names, '')), 'C') ||
-       setweight(to_tsvector('english', coalesce(series.titles, '')), 'B') AS document,
-       concat_ws(' ', w.title, w.subtitle, authors.names, series.titles) AS content
+       setweight(to_tsvector('english', coalesce(series.titles, '')), 'B') AS document
 FROM public.works w
 LEFT JOIN (
     SELECT awa.work_id,
