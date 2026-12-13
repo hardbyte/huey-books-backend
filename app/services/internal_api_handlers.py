@@ -155,12 +155,23 @@ async def handle_family_onboarding(
         children=children,
     )
 
+    # Normalised children all have names and are created in order, so the
+    # first ``children_created`` are the ones saved.
+    saved = [c["name"] for c in children[:children_created]]
+    skipped = [c["name"] for c in children[children_created:]]
     if children_created == 0 and children:
-        return {
-            "children_created": 0,
-            "message": f"A family can have up to {MAX_CHILDREN} children.",
-        }
-    return {
-        "children_created": children_created,
-        "message": f"{children_created} reader profile(s) created.",
-    }
+        message = f"A family can have up to {MAX_CHILDREN} children."
+    elif skipped:
+        message = (
+            f"I saved {_join_names(saved)}, but a family can have up to "
+            f"{MAX_CHILDREN} children, so {_join_names(skipped)} wasn't added."
+        )
+    else:
+        message = f"Reader profiles are ready for {_join_names(saved)}."
+    return {"children_created": children_created, "message": message}
+
+
+def _join_names(names: list[str]) -> str:
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]

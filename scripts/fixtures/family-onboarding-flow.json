@@ -355,7 +355,7 @@
         "content": {
           "messages": [
             {
-              "text": "You're all set, {{temp.parent_name}}! I've created your family's reader profiles.",
+              "text": "You're all set, {{temp.parent_name}}! {{temp.onboarding_message}}",
               "type": "text"
             },
             {

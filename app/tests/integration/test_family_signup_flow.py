@@ -85,6 +85,7 @@ def test_family_signup_adds_two_children(
 
     assert final["session_ended"] is True
     assert any("all set, Jo" in text for text in said), said
+    assert any("ready for Ada and Ben" in text for text in said), said
     user_id = get_payload_from_access_token(test_user_account_token).sub.split(":")[-1]
     with session_factory() as fresh:
         assert fresh.get(User, user_id).type == UserAccountType.PARENT
@@ -109,3 +110,25 @@ def test_family_signup_explains_a_staff_account(
     assert final["session_ended"] is True
     assert not any("all set" in text for text in said), said
     assert any("school or staff account" in text for text in said), said
+
+
+def test_family_signup_says_which_children_did_not_fit(
+    client, session, cleanup_flow, test_user_account_token
+):
+    flow = _seed_family_flow(session, cleanup_flow)
+    answers = [("Jo", "text")]
+    for i, name in enumerate(["Ada", "Ben", "Cy", "Di"]):
+        answers += _child(name, "7", "SPOT")
+        answers.append(("yes" if i < 3 else "no", "choice"))
+
+    final, said = _run(client, flow, test_user_account_token, answers)
+    assert any("ready for Ada, Ben, Cy and Di" in text for text in said), said
+
+    final, said = _run(
+        client,
+        flow,
+        test_user_account_token,
+        [("Jo", "text")] + _child("Eve", "7", "SPOT") + [("no", "choice")],
+    )
+    assert not any("all set" in text for text in said), said
+    assert any("up to 4 children" in text for text in said), said
