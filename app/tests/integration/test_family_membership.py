@@ -104,10 +104,20 @@ def test_checkout_refuses_an_unoffered_price(client, parent, fake_stripe):
 
 
 def test_a_supporting_family_manages_rather_than_rebuys(
-    client, session, parent, fake_stripe
+    client, session, parent, fake_stripe, monkeypatch
 ):
     parent_id, headers = parent
     session.merge(Product(id=MONTHLY, name="Growing Reader"))
+    session.add(
+        Subscription(
+            id="sub_family_old",
+            parent_id=parent_id,
+            stripe_customer_id="cus_family_test",
+            is_active=False,
+            expiration=datetime.utcnow() - timedelta(days=200),
+            product_id=MONTHLY,
+        )
+    )
     session.add(
         Subscription(
             id="sub_family_test",
@@ -134,9 +144,16 @@ def test_a_supporting_family_manages_rather_than_rebuys(
         portal = client.post("/v1/family/membership/portal", headers=headers)
         assert portal.status_code == 200, portal.text
         assert fake_stripe.portals[0]["customer"] == "cus_family_test"
+
+        settings = family_membership.get_settings()
+        monkeypatch.setattr(settings, "STRIPE_FAMILY_PRICE_IDS", [])
+        hidden = client.post("/v1/family/membership/portal", headers=headers)
+        assert hidden.status_code == 200, hidden.text
     finally:
         session.execute(
-            delete(Subscription).where(Subscription.id == "sub_family_test")
+            delete(Subscription).where(
+                Subscription.id.in_(["sub_family_test", "sub_family_old"])
+            )
         )
         session.execute(delete(Product).where(Product.id == MONTHLY))
         session.commit()

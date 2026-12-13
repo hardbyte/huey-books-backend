@@ -67,8 +67,13 @@ async def _plan(price_id: str) -> Plan:
 
 
 async def _subscription(session: AsyncSession, parent: User) -> Subscription | None:
+    # Cancelled subscriptions are kept, so a parent who resubscribes has
+    # several rows; the active, latest-ending one is the current plan.
     return await session.scalar(
-        select(Subscription).where(Subscription.parent_id == parent.id)
+        select(Subscription)
+        .where(Subscription.parent_id == parent.id)
+        .order_by(Subscription.is_active.desc(), Subscription.expiration.desc())
+        .limit(1)
     )
 
 
@@ -132,7 +137,11 @@ async def start_checkout(session: AsyncSession, parent: User, price_id: str) -> 
 async def billing_portal_url(session: AsyncSession, parent: User) -> str:
     _require_parent(parent)
     subscription = await _subscription(session, parent)
-    if not (subscription and subscription.stripe_customer_id) or not _configure():
+    # Existing supporters can manage their plan even when new offers are hidden.
+    _configure()
+    if not get_settings().STRIPE_SECRET_KEY or not (
+        subscription and subscription.stripe_customer_id
+    ):
         raise WorkspaceNotFound("There's no family plan to manage")
     app_url = get_settings().HUEY_BOOKS_APP_URL.rstrip("/")
     try:
