@@ -55,6 +55,14 @@ ready-made messages can only send one of `READY_MESSAGES` in
 `app/services/cheers.py`. Emoji travel as keys such as `star_struck`, never as
 raw characters.
 
+## Supporting-family plan
+
+Every family feature is free. A parent can optionally pay for a supporting-family plan, which changes nothing in the app.
+
+- `GET /v1/family/membership` returns whether the family is supporting, and the plans on offer. The plans come from `STRIPE_FAMILY_PRICE_IDS`; when that is empty, no plans are listed.
+- `POST /v1/family/membership/checkout` with a `price_id` returns a Stripe Checkout URL. The session's `client_reference_id` is the parent's id, so the existing `checkout.session.completed` webhook links the subscription to the parent.
+- `POST /v1/family/membership/portal` returns a Stripe billing portal URL, so the parent can change their card or cancel.
+
 ## Privacy rules
 
 - Supporters see the child's first name, the book, and the emoji and word the
