@@ -18,6 +18,7 @@ from app.config import get_settings
 from app.models.collection_item_activity import CollectionItemActivity
 from app.models.event import Event
 from app.models.public_reader import PublicReader
+from app.models.reader_guardian import ReaderGuardian
 from app.models.supporter import Supporter
 from app.models.supporter_invitation import SupporterInvitation
 from app.models.supporter_reader_association import SupporterReaderAssociation
@@ -52,17 +53,22 @@ async def list_children(session: AsyncSession, actor: User) -> list[PublicReader
     return list(
         await session.scalars(
             select(PublicReader)
-            .where(PublicReader.parent_id == actor.id)
+            .join(ReaderGuardian, ReaderGuardian.reader_id == PublicReader.id)
+            .where(ReaderGuardian.user_id == actor.id)
             .order_by(PublicReader.created_at)
         )
     )
 
 
 async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> PublicReader:
-    """The parent's own child, or a 404 that doesn't say whether the id exists."""
+    """A child the actor looks after, or a 404 that doesn't say whether the id exists."""
     _require_parent(actor)
-    child = await session.get(PublicReader, child_id)
-    if child is None or child.parent_id != actor.id:
+    child = await session.scalar(
+        select(PublicReader)
+        .join(ReaderGuardian, ReaderGuardian.reader_id == PublicReader.id)
+        .where(PublicReader.id == child_id, ReaderGuardian.user_id == actor.id)
+    )
+    if child is None:
         raise WorkspaceNotFound("Child not found")
     return child
 
@@ -91,10 +97,11 @@ async def add_child(
     # Holding the parent's row serialises concurrent adds against the cap.
     await session.execute(select(User.id).where(User.id == actor.id).with_for_update())
     count = await session.scalar(
-        select(func.count()).where(PublicReader.parent_id == actor.id)
+        select(func.count()).where(ReaderGuardian.user_id == actor.id)
     )
     if count >= MAX_CHILDREN:
         raise WorkspaceConflict(f"A family can have up to {MAX_CHILDREN} children")
+    # The readers trigger records the creating parent in reader_guardians.
     child = PublicReader(
         name=name,
         first_name=name,

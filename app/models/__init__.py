@@ -74,6 +74,7 @@ from .search_index_refresh import SearchIndexRefresh
 from .series import Series
 from .service_account import ServiceAccount, ServiceAccountType
 from .stripe_contribution import StripeContributionReceipt
+from .reader_guardian import ReaderGuardian
 from .student import Student
 from .subscription import Subscription
 from .supporter import Supporter

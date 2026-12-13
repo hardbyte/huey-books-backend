@@ -27,6 +27,7 @@ from app.db.extensions import pg_textsearch_ex, pg_trgm_ex, pgvector_ex
 from app.db.functions import (
     cms_content_tsvector_update,
     collection_legacy_default,
+    mirror_reader_parent_to_guardians,
     notify_flow_event_function,
     public_encode_uri_component,
     refresh_recommendable_editions_function,
@@ -45,6 +46,7 @@ from app.db.triggers import (
     conversation_sessions_notify_flow_event_trigger,
     editions_update_edition_title_trigger,
     educators_require_education_unit_trigger,
+    readers_mirror_parent_to_guardians_trigger,
     students_require_education_unit_trigger,
     update_collections_trigger,
     works_update_edition_title_from_work_trigger,
@@ -74,6 +76,7 @@ register_entities(
         cms_content_tsvector_update,
         notify_flow_event_function,
         require_education_unit_school,
+        mirror_reader_parent_to_guardians,
         # Views
         collection_frequency_view,
         search_view_v1,
@@ -88,6 +91,7 @@ register_entities(
         class_groups_require_education_unit_trigger,
         students_require_education_unit_trigger,
         educators_require_education_unit_trigger,
+        readers_mirror_parent_to_guardians_trigger,
     ]
 )
 

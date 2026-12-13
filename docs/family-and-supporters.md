@@ -1,16 +1,19 @@
 # Families and supporters
 
-A family uses Huey Books without a school. A **parent** account holds up to
-four **children**, each a first-name-only `PublicReader` with `parent_id` set.
-A child has no login or email: they use Huey on the parent's device. The parent
-can invite up to six **supporters** per child, such as grandparents, who are
+A family uses Huey Books without a school. A **parent** account looks after up
+to four **children**, each a first-name-only `PublicReader`. A child has no
+login or email: they use Huey on a grown-up's device. Any number of grown-ups
+can look after the same child, and a grown-up can look after children from
+more than one household, so nothing assumes one or two parents per family.
+The grown-ups can invite up to six **supporters** per child, such as grandparents, who are
 emailed when the child logs reading and can send encouragement back.
 
 ## Records
 
 | Table | Holds |
 |---|---|
-| `parents`, `public_readers` | The parent and children (joined-table user inheritance) |
+| `parents`, `public_readers` | The grown-ups and children (joined-table user inheritance) |
+| `reader_guardians` | Who looks after which child: one row per grown-up and child, with who added them. Every ownership check reads this table |
 | `supporter_invitations` | Emailed invitations: hashed single-use token, 14-day expiry, the supporter's name and the nickname the child knows them by |
 | `supporter_reader_association` | An accepted supporter link: nickname, `is_active` (paused by the parent when false), `allow_free_text`, `allow_email` (paused by the supporter when false), `last_alerted_at` |
 | `events` titled `Reader timeline event: Reading logged` | The child's reading log; the outbox turns each into a `CollectionItemActivity` and supporter alerts |
@@ -18,8 +21,14 @@ emailed when the child logs reading and can send encouragement back.
 
 ## API
 
-Parent endpoints need a signed-in parent and only ever see that parent's
-children; another account's child id returns 404.
+Parent endpoints need a signed-in parent and only ever see the children that
+parent looks after; any other child id returns 404. The four-child cap counts
+every child the grown-up looks after.
+
+`readers.parent_id` still records the grown-up who created a child. A trigger
+(`mirror_reader_parent_to_guardians`) copies it into `reader_guardians`, so code
+that creates children by setting `parent_id` keeps working; read ownership from
+`reader_guardians` only.
 
 | Endpoint | Does |
 |---|---|
@@ -50,7 +59,7 @@ only change that supporter's emails for that child. These tokens are not
 access tokens: they can't sign anyone in, so a forwarded email exposes nothing
 else. The cheer is sent only when the supporter taps Send on the page.
 
-A cheer emails the parent with exactly what was sent. A supporter limited to
+A cheer emails every grown-up who looks after the child with exactly what was sent. A supporter limited to
 ready-made messages can only send one of `READY_MESSAGES` in
 `app/services/cheers.py`. Emoji travel as keys such as `star_struck`, never as
 raw characters.

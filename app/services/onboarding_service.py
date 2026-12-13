@@ -100,7 +100,8 @@ async def create_linked_family_readers(
     """Create child reader profiles linked to ``user`` as their parent.
 
     Promotes the user to a Parent account if needed, then creates one
-    ``PublicReader`` per child with ``parent_id`` set. Flushes but does not
+    ``PublicReader`` per child with ``parent_id`` set, which the readers
+    trigger records in ``reader_guardians``. Flushes but does not
     commit — the caller controls the transaction boundary.
 
     ``children`` is a sequence of normalised mappings with keys ``name`` (str,
@@ -111,6 +112,7 @@ async def create_linked_family_readers(
     children) are skipped. Returns the number of readers created.
     """
     from app.models.public_reader import PublicReader
+    from app.models.reader_guardian import ReaderGuardian
     from app.services.family import MAX_CHILDREN, stored_reading_ability
 
     if user.type != UserAccountType.PARENT:
@@ -119,7 +121,7 @@ async def create_linked_family_readers(
     # Holding the parent's row serialises concurrent signups against the cap.
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     existing = await db.scalar(
-        select(func.count()).where(PublicReader.parent_id == user.id)
+        select(func.count()).where(ReaderGuardian.user_id == user.id)
     )
     room = max(MAX_CHILDREN - (existing or 0), 0)
 

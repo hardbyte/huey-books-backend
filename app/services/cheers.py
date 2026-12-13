@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.models.collection_item import CollectionItem
 from app.models.event import Event
 from app.models.reader import Reader
+from app.models.reader_guardian import ReaderGuardian
 from app.models.supporter_reaction import SupporterReaction
 from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User
@@ -79,6 +80,16 @@ def _book(item: CollectionItem | None) -> tuple[str, str | None]:
     if item is None:
         return "a book", None
     return item.get_display_title() or "a book", item.get_cover_url()
+
+
+def _guardians_of(reader_id: UUID):
+    """The grown-ups who look after a child, longest-standing first."""
+    return (
+        select(User)
+        .join(ReaderGuardian, ReaderGuardian.user_id == User.id)
+        .where(ReaderGuardian.reader_id == reader_id)
+        .order_by(ReaderGuardian.created_at, User.id)
+    )
 
 
 def _app_url(path: str, **params: str) -> str:
@@ -142,7 +153,7 @@ def alert_supporters(
 
     book_title, cover_url = _book(item)
     days = _days_read_this_week(session, reader.id, now.date())
-    parent = session.get(User, reader.parent_id) if reader.parent_id else None
+    parent = session.scalars(_guardians_of(reader.id)).first()
     child_name = reader.first_name or reader.name
     sent = 0
     for link in due:
@@ -274,32 +285,29 @@ async def send_cheer(
         await session.rollback()
         raise WorkspaceConflict("You've already cheered this reading") from exc
 
-    parent = (
-        await session.get(User, context.reader.parent_id)
-        if context.reader.parent_id
-        else None
+    rendered = render_cheer_received(
+        child_name=context.reader.first_name or context.reader.name,
+        nickname=context.link.supporter_nickname,
+        emoji=EMOJI[emoji],
+        message=message,
+        book_title=context.book_title,
+        family_url=_app_url("/dashboard/", child=str(context.reader.id)),
     )
-    if parent is not None and parent.email:
-        rendered = render_cheer_received(
-            child_name=context.reader.first_name or context.reader.name,
-            nickname=context.link.supporter_nickname,
-            emoji=EMOJI[emoji],
-            message=message,
-            book_title=context.book_title,
-            family_url=_app_url("/dashboard/", child=str(context.reader.id)),
-        )
+    for guardian in await session.scalars(_guardians_of(context.reader.id)):
+        if not guardian.is_active or not guardian.email:
+            continue
         await send_email_reliable(
             db=session,
             email_data={
                 "from_email": get_settings().BROADCAST_FROM_EMAIL,
                 "from_name": "Huey Books",
-                "to_emails": [parent.email],
+                "to_emails": [guardian.email],
                 "subject": rendered.subject,
                 "html_content": rendered.html,
                 "text_content": rendered.text,
             },
             email_type=EmailType.NOTIFICATION,
-            user_id=str(parent.id),
+            user_id=str(guardian.id),
         )
     await session.commit()
     context.existing = reaction

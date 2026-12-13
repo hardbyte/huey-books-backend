@@ -252,7 +252,7 @@ async def get_active_principals(
     - educator:{school-id}
     - schooladmin:{school-id}
     - parent:{reader-id}
-    - child:{parent-id}
+    - child:{guardian-id}
     - supporter:{reader-id}
 
     - Authenticated

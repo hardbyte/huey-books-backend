@@ -12,6 +12,7 @@ from app.models.user import User
 if TYPE_CHECKING:
     from app.models.collection_item_activity import CollectionItemActivity
     from app.models.parent import Parent
+    from app.models.reader_guardian import ReaderGuardian
     from app.models.supporter_reader_association import SupporterReaderAssociation
 
 
@@ -46,6 +47,17 @@ class Reader(User):
         "Parent", backref="children", foreign_keys=[parent_id]
     )
 
+    # The grown-ups who look after this child. parent_id is the creating
+    # parent and is mirrored into reader_guardians by a database trigger while
+    # older code paths still write it.
+    guardian_links: Mapped[list["ReaderGuardian"]] = relationship(
+        "ReaderGuardian",
+        back_populates="reader",
+        foreign_keys="ReaderGuardian.reader_id",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
     # targeting the association instead of the users directly to
     # include the "active" status in any outputs
     supporter_associations: Mapped[list["SupporterReaderAssociation"]] = relationship(
@@ -65,8 +77,8 @@ class Reader(User):
 
         principals.append("role:reader")
 
-        if self.parent_id is not None:
-            principals.append(f"child:{self.parent_id}")
+        for link in await self.awaitable_attrs.guardian_links:
+            principals.append(f"child:{link.user_id}")
 
         return principals
 
