@@ -823,9 +823,11 @@ from app.services.event_listener import get_event_listener
 
 event_listener = get_event_listener()
 
+
 # Register custom handler
 async def my_event_handler(event: FlowEvent):
     print(f"Session {event.session_id} changed to node {event.current_node}")
+
 
 event_listener.register_handler("node_changed", my_event_handler)
 await event_listener.start_listening()
@@ -864,10 +866,10 @@ The `WebhookNotifier` service (`app/services/webhook_notifier.py`) enables exter
 webhook_config = WebhookConfig(
     url="https://api.example.com/chatbot/events",
     events=["node_changed", "session_status_changed"],
-    secret="your-webhook-secret", 
+    secret="your-webhook-secret",
     headers={"Authorization": "Bearer token"},
     timeout=15,
-    retry_attempts=3
+    retry_attempts=3,
 )
 ```
 
@@ -888,7 +890,7 @@ task_payload = {
     "node_id": node_id,
     "idempotency_key": idempotency_key,
     "session_revision": session_revision,
-    "action_data": {...}
+    "action_data": {...},
 }
 ```
 
@@ -898,12 +900,14 @@ Cloud Tasks may deliver out-of-order. Every task includes the parent session rev
 ```python
 async def process_async_node(task_data):
     session = await get_session(task_data["session_id"])
-    
+
     # Discard if session has moved past this revision
     if session.revision != task_data["session_revision"]:
-        logger.warning(f"Discarding stale task for revision {task_data['session_revision']}")
+        logger.warning(
+            f"Discarding stale task for revision {task_data['session_revision']}"
+        )
         return
-    
+
     # Process task and update session only if revision matches
     await execute_node_logic(task_data)
 ```
@@ -1036,6 +1040,7 @@ Robust fallback handling for external webhook calls with failure threshold and t
   ```python
   # Required in application startup (not currently done):
   from app.services.variable_resolver import google_secret_resolver
+
   resolver = VariableResolver()
   resolver.set_secret_resolver(google_secret_resolver)
   ```
@@ -1079,7 +1084,7 @@ csrf_token = response.cookies["csrf_token"]
 client.post(
     "/chat/sessions/{token}/interact",
     json={"input": "Hello!"},
-    headers={"X-CSRF-Token": csrf_token}  # Double-submit pattern
+    headers={"X-CSRF-Token": csrf_token},  # Double-submit pattern
 )
 ```
 
@@ -1098,11 +1103,12 @@ The `state_hash` field now uses full SHA-256 (44 base64 characters) for robust s
 import hashlib
 import base64
 
+
 def calculate_state_hash(state_data: dict) -> str:
     """Calculate SHA-256 hash of session state for integrity checking."""
-    state_json = json.dumps(state_data, sort_keys=True, separators=(',', ':'))
-    hash_bytes = hashlib.sha256(state_json.encode('utf-8')).digest()
-    return base64.b64encode(hash_bytes).decode('ascii')  # 44 characters
+    state_json = json.dumps(state_data, sort_keys=True, separators=(",", ":"))
+    hash_bytes = hashlib.sha256(state_json.encode("utf-8")).digest()
+    return base64.b64encode(hash_bytes).decode("ascii")  # 44 characters
 ```
 
 ## Best Practices
