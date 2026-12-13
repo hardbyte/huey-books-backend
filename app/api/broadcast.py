@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 from structlog import get_logger
@@ -13,6 +13,7 @@ from app.schemas.broadcast import (
     BroadcastTestIn,
 )
 from app.services import broadcast as broadcast_service
+from app.services import school_campaign
 
 logger = get_logger()
 
@@ -129,4 +130,57 @@ def unsubscribe(
     return HTMLResponse(
         content=_UNSUB_OK if ok else _UNSUB_BAD,
         status_code=200 if ok else 400,
+    )
+
+
+_RESPONSE_BAD = _page(
+    "<h2>Link expired or invalid</h2>"
+    "<p>Please reply to the email instead, or contact hello@hueybooks.com.</p>"
+)
+
+
+@public_router.get("/email/respond", response_class=HTMLResponse)
+def campaign_response_page(token: str = Query(...)):
+    """Submit an emailed yes/no answer from the recipient's browser.
+
+    The GET records nothing, because link scanners pre-fetch email links. The
+    page posts the answer as soon as it loads, so the recipient's one click is
+    enough; a button covers browsers without JavaScript.
+    """
+    response = school_campaign.verify_response_token(token)
+    if response is None:
+        return HTMLResponse(content=_RESPONSE_BAD, status_code=400)
+    action = f"/v1/email/respond?token={token}"
+    page = _page(
+        f"<form method='post' action='{action}'>"
+        f"<p>Recording your answer: <strong>{response.answer}</strong>…</p>"
+        "<noscript><button type='submit' style='padding:10px 20px;"
+        "font-size:15px;'>Send my answer</button></noscript></form>"
+        "<script>document.forms[0].submit();</script>"
+    )
+    return HTMLResponse(content=page, status_code=200)
+
+
+@public_router.post("/email/respond", response_class=HTMLResponse)
+def campaign_response(
+    request: Request,
+    token: str = Query(...),
+    session: Session = Depends(get_session),
+):
+    """Record an emailed yes/no answer. Public (token-auth); the latest answer
+    counts."""
+    response = school_campaign.verify_response_token(token)
+    if response is None:
+        return HTMLResponse(content=_RESPONSE_BAD, status_code=400)
+    school_campaign.record_response(
+        session, response, user_agent=request.headers.get("user-agent")
+    )
+    change = school_campaign.response_url(response.other_answer)
+    return HTMLResponse(
+        content=_page(
+            f"<h2>Thanks, we've recorded your answer: {response.answer}</h2>"
+            f"<p><a href='{change}'>Change my answer to "
+            f"{response.other_answer.answer}</a></p>"
+        ),
+        status_code=200,
     )

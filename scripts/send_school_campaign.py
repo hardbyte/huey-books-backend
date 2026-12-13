@@ -7,7 +7,8 @@ filled in for every recipient. The subject is a template too.
 Default is a dry run: every eligible email is rendered to ``--out`` and
 nothing is queued. ``--test-to`` queues up to ``--test-count`` of the rendered
 emails to one address with a ``[Test]`` subject. ``--apply`` queues the whole
-campaign. Rerunning ``--apply`` with the same ``--campaign`` skips anyone
+campaign. Answer links (``$<question>_yes_url`` / ``$<question>_no_url``) in
+test emails work but record nothing. Rerunning ``--apply`` with the same ``--campaign`` skips anyone
 already queued, so a manifest can be split across templates and runs.
 
 Run with the deployment's ``SQLALCHEMY_DATABASE_URI`` and ``SECRET_KEY`` so
@@ -63,6 +64,7 @@ def main() -> int:
             subject_template=arguments.subject,
             html_template=html_template,
             recipients=recipients,
+            test=bool(arguments.test_to),
         )
         session.rollback()
 

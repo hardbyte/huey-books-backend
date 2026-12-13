@@ -1,11 +1,13 @@
 """School campaign: per-recipient rendering, eligibility and idempotent queuing."""
 
+import re
 import uuid
 
 import pytest
 from sqlalchemy import select
 
 from app.models.educator import Educator
+from app.models.event import Event
 from app.models.event_outbox import EventOutbox
 from app.services import school_campaign as campaign
 
@@ -214,3 +216,95 @@ def test_test_send_goes_only_to_the_reviewer_and_does_not_count(session, test_sc
         recipients=[_recipient(user, school_name=school_name)],
     )
     assert [email.user_id for email in again.queued] == [user.id]
+
+
+QUESTION_HTML = HTML + (
+    '<a href="$interest_yes_url">Yes</a><a href="$interest_no_url">No</a>'
+)
+
+
+def _answer_links(session, user, *, test: bool = False) -> dict[str, str]:
+    result = campaign.prepare(
+        session,
+        campaign=f"c-{uuid.uuid4().hex[:8]}",
+        subject_template=SUBJECT,
+        html_template=QUESTION_HTML,
+        recipients=[_recipient(user)],
+        test=test,
+    )
+    [email] = result.queued
+    hrefs = re.findall(r'href="([^"]+/v1/email/respond\?token=[^"]+)"', email.html)
+    yes, no = hrefs
+    return {"yes": yes.split("/v1", 1)[1], "no": no.split("/v1", 1)[1]}
+
+
+def _answers(session, user) -> list[str]:
+    session.rollback()
+    return session.scalars(
+        select(Event.info["answer"].astext)
+        .where(Event.title == campaign.RESPONSE_EVENT_TITLE, Event.user_id == user.id)
+        .order_by(Event.timestamp)
+    ).all()
+
+
+def test_prepare_fills_answer_links_for_each_recipient(session, test_school):
+    user = _educator(session, test_school.id)
+    links = _answer_links(session, user)
+
+    yes = campaign.verify_response_token(links["yes"].split("token=")[1])
+    no = campaign.verify_response_token(links["no"].split("token=")[1])
+    assert (yes.user_id, yes.question, yes.answer, yes.test) == (
+        user.id,
+        "interest",
+        "yes",
+        False,
+    )
+    assert (no.question, no.answer) == ("interest", "no")
+
+
+def test_answer_page_records_nothing_until_posted(client, session, test_school):
+    user = _educator(session, test_school.id)
+    links = _answer_links(session, user)
+
+    page = client.get(f"/v1{links['yes']}")
+    assert page.status_code == 200
+    assert "document.forms[0].submit()" in page.text
+    assert _answers(session, user) == []
+
+    posted = client.post(f"/v1{links['yes']}", headers={"user-agent": "Mail/1.0"})
+    assert posted.status_code == 200
+    assert "Change my answer to no" in posted.text
+    assert _answers(session, user) == ["yes"]
+    event = session.scalars(
+        select(Event).where(
+            Event.title == campaign.RESPONSE_EVENT_TITLE, Event.user_id == user.id
+        )
+    ).one()
+    assert event.school_id == test_school.id
+    assert event.info["user_agent"] == "Mail/1.0"
+
+
+def test_repeating_an_answer_is_ignored_and_changing_it_counts(
+    client, session, test_school
+):
+    user = _educator(session, test_school.id)
+    links = _answer_links(session, user)
+
+    client.post(f"/v1{links['yes']}")
+    client.post(f"/v1{links['yes']}")
+    client.post(f"/v1{links['no']}")
+
+    assert _answers(session, user) == ["yes", "no"]
+
+
+def test_answers_from_test_emails_are_not_recorded(client, session, test_school):
+    user = _educator(session, test_school.id)
+    links = _answer_links(session, user, test=True)
+
+    assert client.post(f"/v1{links['yes']}").status_code == 200
+    assert _answers(session, user) == []
+
+
+def test_answer_with_bad_token_is_rejected(client):
+    assert client.get("/v1/email/respond?token=garbage").status_code == 400
+    assert client.post("/v1/email/respond?token=garbage").status_code == 400

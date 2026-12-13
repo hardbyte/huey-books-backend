@@ -9,6 +9,11 @@ correlation id ``campaign:<name>:<user id>``, and a rerun skips users who
 already have one. Recipient state is re-read at queue time, so anyone who has
 unsubscribed, been deactivated or lost their email since the manifest was
 built is skipped.
+
+A template can ask a yes/no question with ``$<question>_yes_url`` and
+``$<question>_no_url`` placeholders. Each is filled with a signed link that
+records that recipient's answer as an event when clicked; the latest answer
+counts.
 """
 
 import re
@@ -18,11 +23,13 @@ from string import Template
 from typing import Iterable, Literal, Optional, Union
 from uuid import UUID
 
+from jose import jwt
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from structlog import get_logger
 
 from app.config import get_settings
+from app.models.event import Event
 from app.models.event_outbox import EventOutbox
 from app.models.service_account import ServiceAccount
 from app.models.user import User
@@ -38,6 +45,11 @@ from app.services.email_notification import (
 logger = get_logger()
 
 CAMPAIGN_NAME = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")
+RESPONSE_FIELD = re.compile(r"(?P<question>[a-z][a-z0-9]*)_(?P<answer>yes|no)_url")
+RESPONSE_EVENT_TITLE = "Campaign response"
+
+_ALGORITHM = "HS256"
+_RESPONSE_PURPOSE = "campaign_response"
 
 SkipReason = Literal[
     "already_queued", "missing_user", "inactive", "no_email", "opted_out"
@@ -62,6 +74,126 @@ class RenderedEmail:
 class CampaignResult:
     queued: list[RenderedEmail] = field(default_factory=list)
     skipped: dict[UUID, SkipReason] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CampaignResponse:
+    campaign: str
+    user_id: UUID
+    question: str
+    answer: Literal["yes", "no"]
+    test: bool = False
+
+    @property
+    def other_answer(self) -> "CampaignResponse":
+        answer = "no" if self.answer == "yes" else "yes"
+        return CampaignResponse(
+            self.campaign, self.user_id, self.question, answer, self.test
+        )
+
+
+def make_response_token(response: CampaignResponse) -> str:
+    return jwt.encode(
+        {
+            "sub": str(response.user_id),
+            "purpose": _RESPONSE_PURPOSE,
+            "campaign": response.campaign,
+            "question": response.question,
+            "answer": response.answer,
+            "test": response.test,
+        },
+        get_settings().SECRET_KEY,
+        algorithm=_ALGORITHM,
+    )
+
+
+def verify_response_token(token: str) -> Optional[CampaignResponse]:
+    try:
+        claims = jwt.decode(token, get_settings().SECRET_KEY, algorithms=[_ALGORITHM])
+        if claims.get("purpose") != _RESPONSE_PURPOSE:
+            return None
+        if claims.get("answer") not in ("yes", "no"):
+            return None
+        return CampaignResponse(
+            campaign=claims["campaign"],
+            user_id=UUID(claims["sub"]),
+            question=claims["question"],
+            answer=claims["answer"],
+            test=bool(claims.get("test")),
+        )
+    except Exception:
+        return None
+
+
+def response_url(response: CampaignResponse) -> str:
+    base = get_settings().WRIVETED_API_BASE_URL.rstrip("/")
+    return f"{base}/v1/email/respond?token={make_response_token(response)}"
+
+
+def response_links(
+    template: str, campaign: str, user_id: UUID, test: bool
+) -> dict[str, str]:
+    """Signed answer links for every ``$<question>_<yes|no>_url`` in a template."""
+    links = {}
+    for identifier in Template(template).get_identifiers():
+        match = RESPONSE_FIELD.fullmatch(identifier)
+        if match:
+            links[identifier] = response_url(
+                CampaignResponse(
+                    campaign, user_id, match["question"], match["answer"], test
+                )
+            )
+    return links
+
+
+def latest_answer(db: Session, response: CampaignResponse) -> Optional[str]:
+    return db.scalar(
+        select(Event.info["answer"].astext)
+        .where(
+            Event.title == RESPONSE_EVENT_TITLE,
+            Event.user_id == response.user_id,
+            Event.info["campaign"].astext == response.campaign,
+            Event.info["question"].astext == response.question,
+        )
+        .order_by(Event.timestamp.desc())
+        .limit(1)
+    )
+
+
+def record_response(
+    db: Session, response: CampaignResponse, user_agent: Optional[str] = None
+) -> None:
+    """Record a recipient's answer as an event; repeating the latest is a no-op.
+
+    The user agent is kept so answers submitted by link scanners that run
+    JavaScript can be filtered out when reading results. Answers from test
+    sends are never recorded, so a reviewer clicking a test email can't
+    answer on the real recipient's behalf.
+    """
+    if response.test:
+        return
+    user = db.get(User, response.user_id)
+    if user is None or latest_answer(db, response) == response.answer:
+        return
+    event_repository.create(
+        session=db,
+        title=RESPONSE_EVENT_TITLE,
+        description=f"Answered {response.answer} to {response.question}",
+        info={
+            "campaign": response.campaign,
+            "question": response.question,
+            "answer": response.answer,
+            "user_agent": (user_agent or "")[:300],
+        },
+        school=getattr(user, "school", None),
+        account=user,
+    )
+    logger.info(
+        "Campaign response recorded",
+        campaign=response.campaign,
+        question=response.question,
+        answer=response.answer,
+    )
 
 
 def correlation_id(campaign: str, user_id: UUID) -> str:
@@ -115,8 +247,13 @@ def prepare(
     subject_template: str,
     html_template: str,
     recipients: Iterable[CampaignRecipient],
+    test: bool = False,
 ) -> CampaignResult:
-    """Render every eligible recipient's email without queuing anything."""
+    """Render every eligible recipient's email without queuing anything.
+
+    ``test`` renders answer links that show the confirmation page but record
+    nothing, for emails sent to reviewers instead of their recipient.
+    """
     recipients = list(recipients)
     user_ids = [recipient.user_id for recipient in recipients]
     if len(set(user_ids)) != len(user_ids):
@@ -137,13 +274,16 @@ def prepare(
         if reason:
             result.skipped[recipient.user_id] = reason
             continue
-        link = unsubscribe_url(user.id)
+        fields = {
+            **response_links(html_template, campaign, user.id, test),
+            **recipient.merge_fields,
+        }
         result.queued.append(
             RenderedEmail(
                 user_id=user.id,
                 to_email=user.email,
                 subject=Template(subject_template).substitute(recipient.merge_fields),
-                html=render(html_template, recipient.merge_fields, link),
+                html=render(html_template, fields, unsubscribe_url(user.id)),
             )
         )
     return result
