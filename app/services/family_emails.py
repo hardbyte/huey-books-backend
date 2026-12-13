@@ -132,6 +132,113 @@ def render_supporter_invitation(
     )
 
 
+def join_names(names: list[str]) -> str:
+    """Freddie, Juliet and Leo."""
+    if len(names) <= 1:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def render_guardian_invitation(
+    *,
+    invitee_name: str,
+    inviter_name: str,
+    child_names: list[str],
+    accept_url: str,
+) -> RenderedEmail:
+    """Asks another grown-up to help look after children's reading."""
+    children = join_names(child_names)
+    invitee, inviter, kids = (
+        escape(invitee_name),
+        escape(inviter_name),
+        escape(children),
+    )
+    subject = f"{inviter_name} invited you to help with {children}'s reading"
+    preheader = f"Follow {children}'s reading and cheer them on, with your own login."
+    body = (
+        '<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;'
+        f"font-weight:800\">Help look after {kids}'s reading</h1>"
+        f'<p style="margin:0 0 14px">Hi {invitee}, {inviter} uses Huey Books to '
+        f"keep track of {kids}'s reading at home, and would like you to look "
+        "after it with them.</p>"
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="background:#FFF6CC;border-radius:12px"><tr><td style="padding:12px '
+        f"16px;{_FONT}font-size:15px\">You'll see the same reading log, "
+        f"supporters and cheers as {inviter}, and you can update the profiles "
+        "too.</td></tr></table>"
+        f"{_button(accept_url, 'Join on Huey Books')}"
+        f'<p style="margin:6px 0 0;font-size:14px;color:{_MUTED}">You\'ll sign in '
+        "with this email address, using a link we send you, so there's no "
+        "password. This invitation works for 14 days.</p>"
+    )
+    footer = (
+        f"You got this because {inviter} entered your email address on Huey "
+        f"Books. If you don't know {inviter}, ignore this email and nothing "
+        "will change."
+    )
+    text = (
+        f"Hi {invitee_name},\n\n"
+        f"{inviter_name} uses Huey Books to keep track of {children}'s reading at "
+        "home, and would like you to look after it with them. You'll see the same "
+        f"reading log, supporters and cheers as {inviter_name}, and you can update "
+        "the profiles too.\n\n"
+        f"Join on Huey Books: {accept_url}\n\n"
+        "You'll sign in with this email address, using a link we send you, so "
+        "there's no password. This invitation works for 14 days.\n\n"
+        f"You got this because {inviter_name} entered your email address on Huey "
+        f"Books. If you don't know {inviter_name}, ignore this email and nothing "
+        "will change.\n"
+    )
+    return RenderedEmail(
+        subject=subject,
+        preheader=preheader,
+        html=_frame(preheader, body, footer),
+        text=text,
+    )
+
+
+def render_guardian_joined(
+    *,
+    inviter_name: str,
+    joined_name: str,
+    child_names: list[str],
+    family_url: str,
+) -> RenderedEmail:
+    """Tells the grown-up who sent an invitation that it was accepted."""
+    children = join_names(child_names)
+    inviter, joined, kids = (
+        escape(inviter_name),
+        escape(joined_name),
+        escape(children),
+    )
+    subject = f"{joined_name} can now see {children}'s reading"
+    preheader = f"{joined_name} accepted your invitation on Huey Books."
+    body = (
+        '<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;'
+        f'font-weight:800">{joined} has joined</h1>'
+        f'<p style="margin:0 0 14px">Hi {inviter}, {joined} accepted your '
+        f"invitation and can now see and update {kids}'s reading on Huey Books."
+        "</p>"
+        f"{_button(family_url, 'Open your family page')}"
+        f'<p style="margin:6px 0 0;font-size:14px;color:{_MUTED}">You can remove '
+        f"{joined} from your family page at any time.</p>"
+    )
+    footer = "You got this because you invited someone to Huey Books."
+    text = (
+        f"Hi {inviter_name},\n\n"
+        f"{joined_name} accepted your invitation and can now see and update "
+        f"{children}'s reading on Huey Books.\n\n"
+        f"Open your family page: {family_url}\n\n"
+        f"You can remove {joined_name} from your family page at any time.\n"
+    )
+    return RenderedEmail(
+        subject=subject,
+        preheader=preheader,
+        html=_frame(preheader, body, footer),
+        text=text,
+    )
+
+
 @dataclass(frozen=True)
 class CheerLink:
     emoji: str

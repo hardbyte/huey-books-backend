@@ -1,3 +1,4 @@
+from app.services import family_emails
 from app.services.family_emails import (
     CheerLink,
     render_cheer_received,
@@ -91,3 +92,30 @@ def test_cheer_received_shows_the_parent_what_was_sent():
     assert email.subject == "Nana sent Ava a cheer 🤩"
     assert "&lt;b&gt;So proud&lt;/b&gt;" in email.html
     assert "<b>So proud</b>" in email.text
+
+
+def test_guardian_invitation_names_every_child_and_escapes_html():
+    rendered = family_emails.render_guardian_invitation(
+        invitee_name="Sam",
+        inviter_name="<Pat>",
+        child_names=["Ava", "Leo", "Mia"],
+        accept_url="https://hueybooks.com/family/join/?token=abc",
+    )
+    assert (
+        rendered.subject == "<Pat> invited you to help with Ava, Leo and Mia's reading"
+    )
+    assert "&lt;Pat&gt;" in rendered.html and "<Pat>" not in rendered.html
+    assert "https://hueybooks.com/family/join/?token=abc" in rendered.text
+    for word in ("mum", "dad", "partner", "co-parent"):
+        assert word not in rendered.text.lower()
+
+
+def test_guardian_joined_tells_the_inviter():
+    rendered = family_emails.render_guardian_joined(
+        inviter_name="Pat",
+        joined_name="Sam",
+        child_names=["Ava"],
+        family_url="https://hueybooks.com/family/",
+    )
+    assert rendered.subject == "Sam can now see Ava's reading"
+    assert "remove Sam" in rendered.text

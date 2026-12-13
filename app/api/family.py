@@ -12,7 +12,7 @@ from app.api.dependencies.async_db_dep import DBSessionDep
 from app.api.dependencies.security import get_current_active_user
 from app.models.user import User
 from app.schemas.recommendations import ReadingAbilityKey
-from app.services import family, family_membership
+from app.services import family, family_membership, guardians
 
 router = APIRouter(tags=["Family"], route_class=WorkspaceRoute)
 
@@ -24,6 +24,8 @@ class ChildIn(BaseModel):
     name: Name
     age: Optional[int] = Field(None, ge=2, le=18)
     reading_ability: Optional[ReadingAbilityKey] = None
+    # Grown-ups from GET /family/co-guardians to share the new child with.
+    share_with: list[UUID] = Field(default_factory=list, max_length=4)
 
 
 class ChildUpdate(BaseModel):
@@ -112,6 +114,7 @@ async def add_child(body: ChildIn, session: DBSessionDep, actor: Parent):
         name=body.name,
         age=body.age,
         reading_ability=body.reading_ability,
+        share_with=body.share_with,
     )
     return _child_out(child)
 
@@ -245,6 +248,153 @@ async def accept_supporter_invitation(body: InvitationTokenIn, session: DBSessio
     )
 
 
+class GuardianOut(BaseModel):
+    user_id: UUID
+    name: str
+    email: Optional[str] = None
+    is_you: bool
+    is_creator: bool
+    can_remove: bool
+
+
+class GuardianInvitationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    email: str
+    invited_by: Optional[UUID] = None
+    created_at: datetime
+    expires_at: datetime
+
+
+class GuardiansOut(BaseModel):
+    guardians: list[GuardianOut]
+    invitations: list[GuardianInvitationOut]
+
+
+class CoGuardianOut(BaseModel):
+    user_id: UUID
+    name: str
+
+
+class GuardianInviteIn(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    email: EmailStr
+    child_ids: list[UUID] = Field(min_length=1, max_length=4)
+
+
+class GuardianInvitationPreviewOut(BaseModel):
+    invitee_name: str
+    inviter_first_name: Optional[str] = None
+    email_hint: str
+    accepted: bool
+
+
+class GuardianAcceptOut(BaseModel):
+    children: list[ChildOut]
+
+
+def _email_hint(email: str) -> str:
+    """b***@example.com: enough to pick the right sign-in, not to harvest."""
+    local, _, domain = email.partition("@")
+    return f"{local[:1]}***@{domain}"
+
+
+@router.get("/family/co-guardians", response_model=list[CoGuardianOut])
+async def list_co_guardians(session: DBSessionDep, actor: Parent):
+    """Grown-ups who share at least one child with you."""
+    family._require_parent(actor)
+    return [
+        CoGuardianOut(user_id=u.id, name=u.name)
+        for u in await guardians.list_co_guardians(session, actor)
+    ]
+
+
+@router.get("/family/children/{child_id}/guardians", response_model=GuardiansOut)
+async def list_guardians(child_id: UUID, session: DBSessionDep, actor: Parent):
+    people, pending = await guardians.list_guardians(session, actor, child_id)
+    return GuardiansOut(
+        guardians=[
+            GuardianOut(
+                user_id=g.user_id,
+                name=g.name,
+                email=g.email,
+                is_you=g.is_you,
+                is_creator=g.is_creator,
+                can_remove=g.can_remove,
+            )
+            for g in people
+        ],
+        invitations=pending,
+    )
+
+
+@router.delete(
+    "/family/children/{child_id}/guardians/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_guardian(
+    child_id: UUID, user_id: UUID, session: DBSessionDep, actor: Parent
+):
+    """Leave a child (your own id), or remove a grown-up you invited."""
+    await guardians.remove_guardian(session, actor, child_id, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/family/guardian-invitations",
+    response_model=GuardianInvitationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_guardian(body: GuardianInviteIn, session: DBSessionDep, actor: Parent):
+    return await guardians.invite_guardian(
+        session,
+        actor,
+        name=body.name,
+        email=str(body.email),
+        child_ids=body.child_ids,
+    )
+
+
+@router.delete(
+    "/family/guardian-invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_guardian_invitation(
+    invitation_id: UUID, session: DBSessionDep, actor: Parent
+):
+    await guardians.revoke_guardian_invitation(session, actor, invitation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/guardian-invitations/preview", response_model=GuardianInvitationPreviewOut
+)
+async def preview_guardian_invitation(body: InvitationTokenIn, session: DBSessionDep):
+    """Before sign-in: who sent it and which address to sign in with."""
+    invitation, inviter_first_name = await guardians.preview_guardian_invitation(
+        session, body.token
+    )
+    return GuardianInvitationPreviewOut(
+        invitee_name=invitation.name,
+        inviter_first_name=inviter_first_name,
+        email_hint=_email_hint(invitation.email),
+        accepted=invitation.accepted_at is not None,
+    )
+
+
+@router.post("/guardian-invitations/accept", response_model=GuardianAcceptOut)
+async def accept_guardian_invitation(
+    body: InvitationTokenIn,
+    session: DBSessionDep,
+    actor: Annotated[User, Depends(get_current_active_user)],
+):
+    """Signed in with the invited address: look after the invited children."""
+    children = await guardians.accept_guardian_invitation(session, actor, body.token)
+    return GuardianAcceptOut(children=[_child_out(c) for c in children])
+
+
 class PlanOut(BaseModel):
     price_id: str
     interval: Optional[str] = None
@@ -257,6 +407,7 @@ class MembershipOut(BaseModel):
     expiration: Optional[datetime] = None
     can_manage: bool
     plans: list[PlanOut]
+    supported_by: Optional[str] = None
 
 
 class CheckoutIn(BaseModel):
@@ -275,6 +426,7 @@ async def get_membership(session: DBSessionDep, actor: Parent):
         expiration=membership.expiration,
         can_manage=membership.can_manage,
         plans=[PlanOut(**vars(plan)) for plan in membership.plans],
+        supported_by=membership.supported_by,
     )
 
 

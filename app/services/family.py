@@ -92,7 +92,11 @@ async def add_child(
     name: str,
     age: int | None,
     reading_ability: str | None,
+    share_with: list[UUID] | None = None,
 ) -> PublicReader:
+    """Add a child, optionally shared with grown-ups on the actor's other children."""
+    from app.services.guardians import share_new_child
+
     _require_parent(actor)
     # Holding the parent's row serialises concurrent adds against the cap.
     await session.execute(select(User.id).where(User.id == actor.id).with_for_update())
@@ -112,6 +116,8 @@ async def add_child(
         },
     )
     session.add(child)
+    await session.flush()
+    await share_new_child(session, actor, child, share_with or [])
     await session.commit()
     await session.refresh(child)
     return child
@@ -145,6 +151,16 @@ async def delete_child(session: AsyncSession, actor: User, child_id: UUID) -> No
     links. Their collection and booklists go with the user row.
     """
     child = await get_child(session, actor, child_id)
+    others = await session.scalar(
+        select(func.count()).where(
+            ReaderGuardian.reader_id == child.id, ReaderGuardian.user_id != actor.id
+        )
+    )
+    if others:
+        raise WorkspaceConflict(
+            f"Other grown-ups also look after {child.first_name or child.name}. "
+            "Leave instead, or ask them to leave first."
+        )
     child_event_ids = select(Event.id).where(Event.user_id == child.id)
     await session.execute(
         delete(Event).where(
