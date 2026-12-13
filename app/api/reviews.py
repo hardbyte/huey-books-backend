@@ -75,6 +75,7 @@ def _review_to_detail(review) -> LabelSetReviewDetail:
         notes=review.notes,
         confirmed_existing=assessment.get("confirmed_existing"),
         ai_assistance=assessment.get("ai_assistance"),
+        huey_summary=assessment.get("huey_summary"),
         created_at=review.created_at,
         updated_at=review.updated_at,
     )
