@@ -9,7 +9,7 @@ profiles are created and linked to a parent account in exactly one place.
 from typing import Any, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 from structlog import get_logger
@@ -36,6 +36,10 @@ _SUBCLASS_TABLE_BY_TYPE = {
     UserAccountType.STUDENT: "students",
     UserAccountType.SUPPORTER: "supporters",
 }
+
+
+def can_become_parent(user: User) -> bool:
+    return user.type == UserAccountType.PARENT or user.type in _PROMOTABLE_TO_PARENT
 
 
 async def _promote_to_parent(db: AsyncSession, user: User, parent_name: str) -> None:
@@ -103,15 +107,26 @@ async def create_linked_family_readers(
     required), ``age`` (Optional[int]), ``reading_ability`` (Optional[str]) and
     ``interests`` (Optional[list[str]]).
 
-    Returns the number of readers created.
+    Children beyond the family cap (``MAX_CHILDREN``, counting existing
+    children) are skipped. Returns the number of readers created.
     """
     from app.models.public_reader import PublicReader
+    from app.services.family import MAX_CHILDREN, stored_reading_ability
 
     if user.type != UserAccountType.PARENT:
         await _promote_to_parent(db, user, parent_name)
 
+    # Holding the parent's row serialises concurrent signups against the cap.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    existing = await db.scalar(
+        select(func.count()).where(PublicReader.parent_id == user.id)
+    )
+    room = max(MAX_CHILDREN - (existing or 0), 0)
+
     children_created = 0
     for child in children:
+        if children_created >= room:
+            break
         name = child.get("name")
         if not name:
             continue
@@ -121,7 +136,7 @@ async def create_linked_family_readers(
             parent_id=user.id,
             huey_attributes={
                 "age": child.get("age"),
-                "reading_ability": child.get("reading_ability"),
+                "reading_ability": stored_reading_ability(child.get("reading_ability")),
                 "interests": child.get("interests"),
             },
         )
