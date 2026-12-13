@@ -269,3 +269,28 @@ require_education_unit_school = PGFunction(
     END;
     $function$""",
 )
+
+# While readers.parent_id is still written (by older revisions during a rollout
+# and by code that creates children), mirror it into reader_guardians so the
+# guardian table is the single source of truth for who looks after a child.
+mirror_reader_parent_to_guardians = PGFunction(
+    schema="public",
+    signature="mirror_reader_parent_to_guardians()",
+    definition="""returns trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, public, pg_temp
+    AS $function$
+    BEGIN
+        IF TG_OP = 'UPDATE' AND OLD.parent_id IS NOT NULL
+           AND OLD.parent_id IS DISTINCT FROM NEW.parent_id THEN
+            DELETE FROM public.reader_guardians
+            WHERE reader_id = NEW.id AND user_id = OLD.parent_id;
+        END IF;
+        IF NEW.parent_id IS NOT NULL THEN
+            INSERT INTO public.reader_guardians (reader_id, user_id, added_by)
+            VALUES (NEW.id, NEW.parent_id, NEW.parent_id)
+            ON CONFLICT (reader_id, user_id) DO NOTHING;
+        END IF;
+        RETURN NULL;
+    END;
+    $function$""",
+)

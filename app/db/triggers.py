@@ -139,3 +139,14 @@ educators_require_education_unit_trigger = PGTrigger(
         " FOR EACH ROW EXECUTE FUNCTION public.require_education_unit_school('id')"
     ),
 )
+
+readers_mirror_parent_to_guardians_trigger = PGTrigger(
+    schema="public",
+    signature="readers_mirror_parent_to_guardians_trigger",
+    on_entity="public.readers",
+    is_constraint=False,
+    definition=(
+        "AFTER INSERT OR UPDATE OF parent_id ON public.readers"
+        " FOR EACH ROW EXECUTE FUNCTION public.mirror_reader_parent_to_guardians()"
+    ),
+)

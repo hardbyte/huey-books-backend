@@ -10,7 +10,9 @@ from app.api.dependencies.security import create_user_access_token
 from app.models.event import Event
 from app.services import cheers
 from app.services.events import process_reading_logged_event
+from app.models.parent import Parent
 from app.models.public_reader import PublicReader
+from app.models.reader_guardian import ReaderGuardian
 from app.models.supporter import Supporter
 from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User
@@ -225,6 +227,31 @@ def test_supporter_cheers_from_the_email(
     deleted = client.delete(f"{url}/{cheer['id']}", headers=test_user_account_headers)
     assert deleted.status_code == 204
     assert client.get(url, headers=test_user_account_headers).json() == []
+
+
+def test_every_grown_up_hears_about_a_cheer(
+    client, session, family, supporter, reading_log, outbox
+):
+    parent_id, child = family
+    nana, _ = supporter
+    other = Parent(name="Sam", email=f"{random_lower_string(8)}@example.com")
+    session.add(other)
+    session.flush()
+    session.add(
+        ReaderGuardian(reader_id=child.id, user_id=other.id, added_by=parent_id)
+    )
+    session.commit()
+    try:
+        token = _links(_alert(session, reading_log, outbox, nana))["/cheer/"]["t"]
+        sent = client.post("/v1/cheers", json={"token": token, "emoji": "star_struck"})
+        assert sent.status_code == 201, sent.text
+        parent_email = session.get(User, parent_id).email
+        copies = [m["to_emails"] for m in outbox if "cheer" in m["subject"]]
+        assert sorted(copies) == sorted([[parent_email], [other.email]])
+    finally:
+        session.rollback()
+        session.execute(delete(User).where(User.id == other.id))
+        session.commit()
 
 
 def test_ready_messages_only_when_free_text_is_off(

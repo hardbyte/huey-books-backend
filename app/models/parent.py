@@ -12,6 +12,7 @@ from app.models.user import User, UserAccountType
 
 if TYPE_CHECKING:
     from app.models.reader import Reader
+    from app.models.reader_guardian import ReaderGuardian
 
 
 class Parent(User):
@@ -50,6 +51,12 @@ class Parent(User):
         foreign_keys="Reader.parent_id",
     )
 
+    guardianships: Mapped[List["ReaderGuardian"]] = relationship(
+        "ReaderGuardian",
+        primaryjoin="Parent.id == foreign(ReaderGuardian.user_id)",
+        viewonly=True,
+    )
+
     def __repr__(self) -> str:
         active = "Active" if self.is_active else "Inactive"
         return f"<Parent {self.name} - {self.readers} - {active}>"
@@ -57,8 +64,8 @@ class Parent(User):
     async def get_principals(self) -> List[str]:
         principals = await super().get_principals()
 
-        for child in await self.awaitable_attrs.children:
-            principals.append(f"parent:{child.id}")
+        for link in await self.awaitable_attrs.guardianships:
+            principals.append(f"parent:{link.reader_id}")
 
         return principals
 
