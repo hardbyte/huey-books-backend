@@ -44,40 +44,28 @@ ROLLBACK;
 
 The distance operator sorts ascending: more negative scores rank higher. See [Cloud SQL's extension guide](https://docs.cloud.google.com/sql/docs/postgres/pg-textsearch). Evaluate tenant/library filters, authorless works, series cardinality, popularity weighting, typo/substring behavior and relevance before routing user searches to it. In particular, test restrictive filters and result counts against the installed version: upstream [1.3.1 documentation](https://github.com/timescale/pg_textsearch/blob/v1.3.1/README.md) describes limitations when filtering top-k results. Track experiments in [issue #779](https://github.com/hardbyte/huey-books-backend/issues/779).
 
-## Application trial
+## December 2026 trial and results
 
-`search_view_v1` carries `content`, the same unweighted `concat_ws` text the private evaluation tooling indexes, and `ix_search_content_bm25`, a BM25 index on it (`text_config='english'`, default `k1`/`b`). Concurrent refreshes maintain the index like any other.
+Revision `766acb52f237` added an unweighted `content` column and a BM25 index to `search_view_v1`, plus a flag that swapped `ts_rank` for BM25 while keeping the `websearch_to_tsquery` match predicate and popularity multiplier. Revision `0b86975f544a` removed both after the evaluation below. `GET /v1/search` received no production traffic during the trial, so live sampling produced no data.
 
-`SEARCH_RANKING` selects the lexical factor of `GET /v1/search`:
+The offline evaluation used a production snapshot of 96,798 works, pg_textsearch 1.3.1 on PostgreSQL 18.7, and 108 metadata-derived queries in 19 families at five library scopes (540 cases per engine, 249 judged). Timings are warm local SQL, not API latency.
 
-- `native` (default): `ts_rank` over the weighted tsvector.
-- `bm25`: `-(content <@> to_bm25query(query, 'public.ix_search_content_bm25'))`.
+| Engine | nDCG@10 | hit@10 | p50 | p95 |
+|---|---:|---:|---:|---:|
+| `fts_weighted_popularity` (current search) | 0.653 | 0.719 | 0.28 ms | 1.3 ms |
+| `bm25_fts_popularity` (BM25 score, current match predicate) | 0.657 | 0.739 | 0.29 ms | 3.0 ms |
+| `bm25_index` (ordered BM25 index scan) | 0.716 | 0.807 | 1.24 ms | 20.3 ms |
+| `bm25_exact` (exhaustive BM25 reference) | 0.716 | 0.807 | 62 ms | 962 ms |
+| `trgm_title_knn` (title trigram distance) | 0.704 | 0.783 | 17.5 ms | 30 ms |
 
-Both keep the `websearch_to_tsquery` match predicate, the `1 + log(1 + frequency)` popularity multiplier and the `work_id` tie-break. Results, counts, pagination and highlighting are unchanged; only order differs. Empty queries still browse by popularity. This isolates the scorer: BM25 has no field weights, so title matches lose the boost the native `A` weight gives them.
+- Swapping the scorer alone is within noise of current search.
+- The ordered index scan matched exhaustive scoring in every case, including the smallest library scope, but that scope was slower (p95 54 ms) because the scan filters after retrieval.
+- Pure BM25's gain comes from typo (0 to 0.94) and short-title queries (0.25 to 0.50), because its terms are OR-ed. It regresses prefix queries (0.96 to 0.49). No engine handled single-word typos, single-word prefixes or accents.
+- Scoring every full-text match with `<@>` re-tokenizes `content` per row, so broad queries cost far more than `ts_rank`.
+- Concurrent refreshes grew the BM25 index without returning space to `VACUUM`; `REINDEX INDEX CONCURRENTLY` restored the built size.
 
-WRIVETED admins and backend service accounts can pass `ranking=native|bm25` to compare one request. Other callers receive 403.
-
-`SEARCH_RANKING_COMPARISON_RATE` (default 0) samples non-empty searches. A sampled request retrieves the same page with both rankings, in random order, inside a savepoint with a 1-second statement timeout, then logs `Search ranking comparison`: durations, result count, top-1 match, overlap in the first 10 and whether order differs. It logs no query text or work IDs. Timeouts log `Search ranking comparison failed` with `sqlstate=57014`. Sampled requests pay for both retrievals before responding, so keep the rate low.
-
-### Cost of scoring every match
-
-BM25 here scores every matching row outside the index: `<@>` re-tokenizes `content` for each row. On a synthetic 150,000-work catalogue (local PostgreSQL 18, pg_textsearch 1.3.1, warm cache, limit 20), median page retrieval was:
-
-| Query band | Median matches | Native | BM25 |
-|---|---:|---:|---:|
-| Top-20 terms | 6,208 | 32 ms | 143 ms |
-| Terms ranked 200 to 1,000 | 193 | 1.5 ms | 4.5 ms |
-| Terms ranked 5,000+ | 13 | 0.6 ms | 0.9 ms |
-| Whole titles | 1 | 0.8 ms | 1.0 ms |
-
-The most frequent term matched 41,159 works: summing `ts_rank` took 24 ms and BM25 656 ms. Synthetic vocabulary says nothing about relevance, and real query and term distributions decide whether this matters. Measure production with a low comparison rate before changing `SEARCH_RANKING`.
-
-The index's own ordered scan (`ORDER BY content <@> ... LIMIT n`) returned the same broad query in about 1 ms. It cannot apply the popularity multiplier and treats query terms as OR. Using it needs the indexed-versus-exhaustive checks described above.
-
-### Index size
-
-A fresh build was 5 MB for the synthetic catalogue. Each concurrent refresh that changed 1% of works added about 200 kB, and `VACUUM` and `bm25_force_merge` did not return the space. Replacing every row through a concurrent refresh grew it to 47 MB. Track `pg_relation_size('ix_search_content_bm25')`; `REINDEX INDEX CONCURRENTLY` restores the built size.
+A future attempt should combine BM25 index retrieval with a prefix or trigram path for short and partial input, and measure it with `scripts/search_evaluation` before adding anything to the search view. Judgments are silver labels, not human relevance ratings.
 
 ## Rollback
 
-Set `SEARCH_RANKING=native` and `SEARCH_RANKING_COMPARISON_RATE=0` to stop using the index without a deployment. Downgrading revision `766acb52f237` rebuilds `search_view_v1` without `content` or the BM25 index. An application rollback can leave the unused extension installed. The migration's downgrade uses `DROP EXTENSION ... RESTRICT`: it refuses to remove an extension that experiment indexes depend on. Inventory and explicitly remove experiment objects before downgrading. Do not use `CASCADE`. Removing the Cloud SQL flag is a separate infrastructure change requiring another restart, and must follow removal of extension dependencies from every database on the instance.
+An application rollback can leave the unused extension installed. The migration's downgrade uses `DROP EXTENSION ... RESTRICT`: it refuses to remove an extension that experiment indexes depend on. Inventory and explicitly remove experiment objects before downgrading. Do not use `CASCADE`. Removing the Cloud SQL flag is a separate infrastructure change requiring another restart, and must follow removal of extension dependencies from every database on the instance.
