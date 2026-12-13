@@ -39,9 +39,9 @@ Native configuration lives in the infrastructure repository. See Google's docume
 
 ## Submission lock
 
-Cloud Build acquires a generation-conditional object in the private deployment bucket before either environment's migrations. It holds that lease until production verification succeeds. Every backend `main` push triggers the pipeline without path filters. Concurrent builds fail before migrations or release submission, so they cannot queue a rollout that would suppress native recovery. They are not retried automatically: after the active deployment completes, rerun the desired build. The lease has no automatic expiry or stealing mechanism. Ownership checks validate both the object generation and its stored build identifier; deletion is conditional on that generation.
+Cloud Build acquires a generation-conditional object in the private deployment bucket before either environment's migrations. It holds that lease until production verification succeeds. Every backend `main` push triggers the pipeline without path filters. A build that finds the lease held waits in the acquire step, polling every 30 seconds for up to 75 minutes, so no rollout is queued in Cloud Deploy where it could suppress native recovery. Cloud Build has no cleanup step for failed builds, so a waiting build takes over a lease whose owning build has finished (any terminal state, or no longer exists) once no rollout in the pipeline is pending or in progress, which lets repair automation finish first; a running owner is never displaced. Before each attempt, a waiting build checks for a newer build of the same trigger that is queued, running or succeeded. If one exists it fails as superseded, because `main` is linear and the newer commit already contains its change; this prevents an older commit deploying after a newer one. Ownership checks validate both the object generation and its stored build identifier; takeover and release deletions are conditional on that generation.
 
-A failed or canceled build leaves the lease in place. Before an operator removes it, inspect the owning build, both native target rollouts and repair automation, confirm no deployment or migration remains active, and verify the current reader experience. Remove only the observed object generation. Do not queue a manual rollout behind a failing canary while expecting automatic repair.
+A failed or canceled build leaves the lease in place until the next build takes it over. To clear it by hand, for example before running a migration outside the pipeline, inspect the owning build, both native target rollouts and repair automation, confirm no deployment or migration remains active, and remove only the observed object generation. Do not queue a manual rollout behind a failing canary while expecting automatic repair.
 
 
 ## Maintaining the gate
@@ -53,7 +53,7 @@ own. Cloud Run manifests retain their provider fields instead of duplicating the
 entire Google schema. Adding an orchestration framework or SDK would not remove
 the need for these release-specific checks.
 
-Offline tests exercise lost leases, conditional deletion, failed rendering,
+Offline tests exercise lost leases, waiting, takeover after a finished build, superseded builds, conditional deletion, failed rendering,
 production promotion without verified development, unknown rollout state,
 traffic mismatch and malformed questions. Strict type checks cover the deployment
 modules and browser verifier. These tests protect guard logic; only the real
