@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, field_validator
 from typing_extensions import Annotated
 
 from app.schemas.recommendations import HueKeys, ReadingAbilityKey
@@ -35,3 +35,12 @@ class HueyAttributes(BaseModel):
     characters: list[str] | None = None
 
     parent_nickname: str | None = None
+
+    @field_validator("reading_ability", mode="before")
+    @classmethod
+    def _single_level_as_list(cls, value):
+        # Family signup stored a single level as a plain string before it
+        # matched the list form, and those rows are still in the database.
+        if isinstance(value, str):
+            return [value] if value else None
+        return value
