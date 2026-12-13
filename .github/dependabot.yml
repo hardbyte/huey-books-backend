@@ -1,33 +1,48 @@
 version: 2
 updates:
-  # Enable version updates for Python Deps (this project is uv-managed:
-  # pyproject.toml + uv.lock). The "pip" ecosystem doesn't understand the
-  # lockfile and produced stale, orphaned PRs.
+  # uv-managed (pyproject.toml + uv.lock). The "pip" ecosystem doesn't understand
+  # the lockfile and produced stale, orphaned PRs.
   - package-ecosystem: "uv"
     directory: "/"
-    # Check for updates once a week
     schedule:
-      interval: "weekly"
-    # Batch routine minor/patch bumps into one PR; majors stay separate so a
-    # breaking change gets its own review.
+      interval: "monthly"
+    # Every backend merge is a production release, so updates arrive as at most
+    # three grouped PRs instead of one per package.
     groups:
+      python-security:
+        applies-to: security-updates
+        patterns: ["*"]
       python-minor-patch:
+        applies-to: version-updates
         update-types: ["minor", "patch"]
-  # Maintain dependencies for GitHub Actions
+      python-major:
+        applies-to: version-updates
+        update-types: ["major"]
+    # Held deliberately; the reason for each sits beside its bound in pyproject.toml.
+    ignore:
+      - dependency-name: "fastapi"
+        versions: [">=0.137"]
+      - dependency-name: "sqlalchemy"
+        versions: [">=2.1"]
+      - dependency-name: "common-expression-language"
+        versions: [">=0.6"]
+      - dependency-name: "opentelemetry-*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
-      actions-minor-patch:
-        update-types: ["minor", "patch"]
-  # Enable version updates for Docker
+      actions:
+        patterns: ["*"]
   - package-ecosystem: "docker"
-    # Look for a `Dockerfile` in the `root` directory
     directory: "/"
-    # Check for updates once a week
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     groups:
-      docker-minor-patch:
-        update-types: ["minor", "patch"]
+      docker:
+        patterns: ["*"]
+    ignore:
+      # The runtime stays on Python 3.11 until a planned interpreter upgrade;
+      # patch-level image refreshes still come through.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

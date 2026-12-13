@@ -331,32 +331,32 @@ Uses CEL (Common Expression Language) for flexible, configurable business rule v
 ```python
 # Message Node Validation
 {
-  "messages": [
-    {"content_id": "uuid-here"},  # Valid
-    {"content": "Direct text"}    # Valid
-  ],
-  "typing_indicator": true        # Optional
+    "messages": [
+        {"content_id": "uuid-here"},  # Valid
+        {"content": "Direct text"},  # Valid
+    ],
+    "typing_indicator": true,  # Optional
 }
 
-# Question Node Validation  
+# Question Node Validation
 {
-  "question": {"text": "What's your favorite color?"},
-  "input_type": "choice",  # Must be: text|choice|multiple_choice|number|email|phone|url|date|slider|image_choice|carousel
-  "options": [             # Required for choice questions, 2-10 recommended
-    {"value": "red", "label": "Red"},
-    {"value": "blue", "label": "Blue"}
-  ],
-  "variable": "temp.color" # Must match pattern: ^[a-zA-Z_][a-zA-Z0-9_.]*$
+    "question": {"text": "What's your favorite color?"},
+    "input_type": "choice",  # Must be: text|choice|multiple_choice|number|email|phone|url|date|slider|image_choice|carousel
+    "options": [  # Required for choice questions, 2-10 recommended
+        {"value": "red", "label": "Red"},
+        {"value": "blue", "label": "Blue"},
+    ],
+    "variable": "temp.color",  # Must match pattern: ^[a-zA-Z_][a-zA-Z0-9_.]*$
 }
 
 # Webhook Node Validation
 {
-  "url": "https://api.example.com/webhook", # Must be HTTPS, no credentials
-  "method": "POST",        # Must be: GET|POST|PUT|PATCH|DELETE
-  "timeout": 30,          # Must be 1-300 seconds, 1-120 recommended
-  "headers": {            # Security headers recommended
-    "Authorization": "Bearer {{token}}"
-  }
+    "url": "https://api.example.com/webhook",  # Must be HTTPS, no credentials
+    "method": "POST",  # Must be: GET|POST|PUT|PATCH|DELETE
+    "timeout": 30,  # Must be 1-300 seconds, 1-120 recommended
+    "headers": {  # Security headers recommended
+        "Authorization": "Bearer {{token}}"
+    },
 }
 ```
 
@@ -368,9 +368,9 @@ The CMS supports multi-tenant content with school-scoped ownership and visibilit
 
 ```python
 class ContentVisibility(Enum):
-    PRIVATE = "private"    # Only visible to creator and school admins
-    SCHOOL = "school"      # Visible to all users in the creating school
-    PUBLIC = "public"      # Visible to all authenticated users globally
+    PRIVATE = "private"  # Only visible to creator and school admins
+    SCHOOL = "school"  # Visible to all users in the creating school
+    PUBLIC = "public"  # Visible to all authenticated users globally
     WRIVETED = "wriveted"  # Wriveted-curated global content (admin-only editing)
 ```
 
@@ -410,7 +410,9 @@ if user.school_id:
     visibility_conditions.append(
         and_(
             CMSContent.school_id == user.school.wriveted_identifier,
-            CMSContent.visibility.in_([ContentVisibility.SCHOOL, ContentVisibility.PRIVATE])
+            CMSContent.visibility.in_(
+                [ContentVisibility.SCHOOL, ContentVisibility.PRIVATE]
+            ),
         )
     )
 ```
@@ -537,6 +539,7 @@ class PreferenceAnswer(BaseModel):
     image_url: Optional[str]  # Optional image URL
     hue_map: Dict[HueKeys, float]  # Hue dimension weights (0.0-1.0)
 
+
 class PreferenceQuestionContent(BaseModel):
     question_text: str
     min_age: int = Field(0, ge=0, le=99)
@@ -632,25 +635,20 @@ Body: {
 
 ```python
 # List variants for content
-GET /v1/cms/content/{content_id}/variants
+GET / v1 / cms / content / {content_id} / variants
 
 # Create variant
-POST /v1/cms/content/{content_id}/variants
+POST / v1 / cms / content / {content_id} / variants
 Body: {
-  "variant_key": "holiday_version",
-  "variant_data": {...},
-  "weight": 50,
-  "conditions": {
-    "date_range": ["2024-12-20", "2024-12-26"]
-  }
+    "variant_key": "holiday_version",
+    "variant_data": {...},
+    "weight": 50,
+    "conditions": {"date_range": ["2024-12-20", "2024-12-26"]},
 }
 
 # Update variant performance
-POST /v1/cms/content/{content_id}/variants/{variant_id}/performance
-Body: {
-  "impressions": 1,
-  "engagements": 1
-}
+POST / v1 / cms / content / {content_id} / variants / {variant_id} / performance
+Body: {"impressions": 1, "engagements": 1}
 ```
 
 ### Flow Management Endpoints
@@ -703,52 +701,47 @@ DELETE /v1/cms/flows/{flow_id}
 
 ```python
 # List nodes in flow
-GET /v1/cms/flows/{flow_id}/nodes
+GET / v1 / cms / flows / {flow_id} / nodes
 
 # Get node details
-GET /v1/cms/flows/{flow_id}/nodes/{node_id}
+GET / v1 / cms / flows / {flow_id} / nodes / {node_id}
 
 # Create node
-POST /v1/cms/flows/{flow_id}/nodes
+POST / v1 / cms / flows / {flow_id} / nodes
 Body: {
-  "node_id": "ask_name",
-  "node_type": "question",
-  "content": {...},
-  "position": {"x": 100, "y": 200}
+    "node_id": "ask_name",
+    "node_type": "question",
+    "content": {...},
+    "position": {"x": 100, "y": 200},
 }
 
 # Update node
-PUT /v1/cms/flows/{flow_id}/nodes/{node_id}
+PUT / v1 / cms / flows / {flow_id} / nodes / {node_id}
 
 # Delete node (and connections)
-DELETE /v1/cms/flows/{flow_id}/nodes/{node_id}
+DELETE / v1 / cms / flows / {flow_id} / nodes / {node_id}
 
 # Batch update node positions
-PUT /v1/cms/flows/{flow_id}/nodes/positions
-Body: {
-  "positions": {
-    "node1": {"x": 100, "y": 100},
-    "node2": {"x": 200, "y": 200}
-  }
-}
+PUT / v1 / cms / flows / {flow_id} / nodes / positions
+Body: {"positions": {"node1": {"x": 100, "y": 100}, "node2": {"x": 200, "y": 200}}}
 ```
 
 #### Flow Connections
 
 ```python
 # List connections
-GET /v1/cms/flows/{flow_id}/connections
+GET / v1 / cms / flows / {flow_id} / connections
 
 # Create connection
-POST /v1/cms/flows/{flow_id}/connections
+POST / v1 / cms / flows / {flow_id} / connections
 Body: {
-  "source_node_id": "ask_name",
-  "target_node_id": "greet_user",
-  "connection_type": "default"
+    "source_node_id": "ask_name",
+    "target_node_id": "greet_user",
+    "connection_type": "default",
 }
 
 # Delete connection
-DELETE /v1/cms/flows/{flow_id}/connections/{connection_id}
+DELETE / v1 / cms / flows / {flow_id} / connections / {connection_id}
 ```
 
 ### Conversation Runtime Endpoints
@@ -784,34 +777,29 @@ POST /v1/chat/sessions/{session_token}/end
 
 ```python
 # Send message/input
-POST /v1/chat/sessions/{session_token}/interact
+POST / v1 / chat / sessions / {session_token} / interact
 Body: {
-  "input": "user text or button payload",
-  "input_type": "text|button|file|choice|number|email|date|slider|image_choice|carousel|multiple_choice"
+    "input": "user text or button payload",
+    "input_type": "text|button|file|choice|number|email|date|slider|image_choice|carousel|multiple_choice",
 }
 Response: {
-  "messages": [...],
-  "input_request": {
-    "input_type": "text|button|file|choice|number|email|date|slider|image_choice|carousel|multiple_choice|continue",
-    "variable": "temp.answer",
-    "options": [...],
-    "question": {...}
-  },
-  "session_ended": false,
-  "current_node_id": "node_id"
+    "messages": [...],
+    "input_request": {
+        "input_type": "text|button|file|choice|number|email|date|slider|image_choice|carousel|multiple_choice|continue",
+        "variable": "temp.answer",
+        "options": [...],
+        "question": {...},
+    },
+    "session_ended": false,
+    "current_node_id": "node_id",
 }
 
 # Get conversation history
-GET /v1/chat/sessions/{session_token}/history
+GET / v1 / chat / sessions / {session_token} / history
 
 # Update session state
-PATCH /v1/chat/sessions/{session_token}/state
-Body: {
-  "updates": {
-    "user_name": "John",
-    "preferences": {...}
-  }
-}
+PATCH / v1 / chat / sessions / {session_token} / state
+Body: {"updates": {"user_name": "John", "preferences": {...}}}
 ```
 
 ### Analytics Endpoints

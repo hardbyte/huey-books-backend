@@ -140,7 +140,7 @@ cms_content_tsvector_update = PGFunction(
             RETURN NEW;
         END;
       $function$
-    """
+    """,
 )
 
 # app/db/triggers.py
@@ -152,7 +152,7 @@ cms_content_tsvector_trigger = PGTrigger(
     definition=(
         "BEFORE INSERT OR UPDATE ON public.cms_content FOR EACH ROW EXECUTE FUNCTION "
         f"{cms_content_tsvector_update.signature}"
-    )
+    ),
 )
 ```
 

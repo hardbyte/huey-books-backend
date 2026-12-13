@@ -184,9 +184,9 @@ list/resolve query):**
    def __acl__(self):
        policies = [
            (Allow, "role:admin", All),
-           (Allow, f"user:{self.created_by}", All),       # owner
+           (Allow, f"user:{self.created_by}", All),  # owner
            (Allow, f"schooladmin:{self.school_id}", All),  # school admins
-           (Allow, f"educator:{self.school_id}", All),     # school educators
+           (Allow, f"educator:{self.school_id}", All),  # school educators
        ]
        if self.school_id is not None:
            policies.append((Allow, f"student:{self.school_id}", "read"))
