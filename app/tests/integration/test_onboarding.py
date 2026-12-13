@@ -518,3 +518,31 @@ def test_onboard_official_identifier_matches_authoritatively(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["school_wriveted_id"] == str(school.wriveted_identifier)
+
+
+def test_onboard_family_respects_the_child_cap(
+    client, session_factory, test_user_account_token
+):
+    from app.models.public_reader import PublicReader
+    from app.services.family import MAX_CHILDREN
+    from app.services.security import get_payload_from_access_token
+
+    user_id = get_payload_from_access_token(test_user_account_token).sub.split(":")[-1]
+    response = client.post(
+        "/v1/onboarding/family",
+        headers={"Authorization": f"Bearer {test_user_account_token}"},
+        json={
+            "parent_name": "Busy Parent",
+            "children": [{"name": f"Child {i}"} for i in range(MAX_CHILDREN + 2)],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["children_created"] == MAX_CHILDREN
+
+    with session_factory() as fresh_session:
+        count = len(
+            fresh_session.query(PublicReader)
+            .filter(PublicReader.parent_id == user_id)
+            .all()
+        )
+        assert count == MAX_CHILDREN

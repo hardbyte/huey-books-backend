@@ -102,7 +102,9 @@ async def handle_family_onboarding(
     from uuid import UUID
 
     from app.models.user import User
+    from app.services.family import MAX_CHILDREN
     from app.services.onboarding_service import (
+        can_become_parent,
         create_linked_family_readers,
         normalise_chatflow_child,
     )
@@ -134,6 +136,16 @@ async def handle_family_onboarding(
         )
         return {"children_created": 0, "message": "Account not found."}
 
+    if not can_become_parent(user):
+        logger.info(
+            "Family onboarding refused for account type",
+            account_type=user.type.value,
+        )
+        return {
+            "children_created": 0,
+            "message": "This email belongs to a school or staff account.",
+        }
+
     parent_name = str(body.get("parent_name") or user.name or "")[:200]
 
     children_created = await create_linked_family_readers(
@@ -143,7 +155,23 @@ async def handle_family_onboarding(
         children=children,
     )
 
-    return {
-        "children_created": children_created,
-        "message": f"{children_created} reader profile(s) created.",
-    }
+    # Normalised children all have names and are created in order, so the
+    # first ``children_created`` are the ones saved.
+    saved = [c["name"] for c in children[:children_created]]
+    skipped = [c["name"] for c in children[children_created:]]
+    if children_created == 0 and children:
+        message = f"A family can have up to {MAX_CHILDREN} children."
+    elif skipped:
+        message = (
+            f"I saved {_join_names(saved)}, but a family can have up to "
+            f"{MAX_CHILDREN} children, so {_join_names(skipped)} wasn't added."
+        )
+    else:
+        message = f"Reader profiles are ready for {_join_names(saved)}."
+    return {"children_created": children_created, "message": message}
+
+
+def _join_names(names: list[str]) -> str:
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]

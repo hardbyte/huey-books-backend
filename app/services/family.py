@@ -67,7 +67,7 @@ async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> Publi
     return child
 
 
-def _stored_reading_ability(level: str | None) -> list[str] | None:
+def stored_reading_ability(level: str | None) -> list[str] | None:
     """Readers store levels as a list (see HueyAttributes); a family picks one."""
     return [getattr(level, "value", level)] if level else None
 
@@ -101,7 +101,7 @@ async def add_child(
         parent_id=actor.id,
         huey_attributes={
             "age": age,
-            "reading_ability": _stored_reading_ability(reading_ability),
+            "reading_ability": stored_reading_ability(reading_ability),
         },
     )
     session.add(child)
@@ -120,7 +120,7 @@ async def update_child(
     if "age" in changes:
         attributes["age"] = changes["age"]
     if "reading_ability" in changes:
-        attributes["reading_ability"] = _stored_reading_ability(
+        attributes["reading_ability"] = stored_reading_ability(
             changes["reading_ability"]
         )
     child.huey_attributes = attributes
