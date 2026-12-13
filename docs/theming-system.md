@@ -520,20 +520,20 @@ function resolveTheme(flow: FlowDefinition): ChatTheme | null {
 ```python
 def test_theme_validation():
     """Test theme config validation."""
-    theme_config = {
-        "colors": {"primary": "#1890ff"},
-        "bot": {"name": "Huey"}
-    }
+    theme_config = {"colors": {"primary": "#1890ff"}, "bot": {"name": "Huey"}}
     theme = ChatTheme(name="Test", config=theme_config)
     assert validate_theme(theme) == True
+
 
 def test_color_contrast():
     """Test color combinations meet WCAG standards."""
     theme = get_theme("theme-id")
-    assert check_contrast(
-        theme.config["colors"]["botBubble"],
-        theme.config["colors"]["botBubbleText"]
-    ) >= 4.5
+    assert (
+        check_contrast(
+            theme.config["colors"]["botBubble"], theme.config["colors"]["botBubbleText"]
+        )
+        >= 4.5
+    )
 ```
 
 ### Integration Tests

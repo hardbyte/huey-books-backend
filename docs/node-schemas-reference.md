@@ -436,9 +436,9 @@ class WebhookNodeContent(BaseModel):
 ```python
 # No explicit Pydantic schema, but structure is:
 {
-  "inputs": Dict[str, str],    # Map composite inputs to session vars
-  "outputs": Dict[str, str],   # Map composite outputs to session vars
-  "nodes": List[Dict[str, Any]]  # Child nodes to execute
+    "inputs": Dict[str, str],  # Map composite inputs to session vars
+    "outputs": Dict[str, str],  # Map composite outputs to session vars
+    "nodes": List[Dict[str, Any]],  # Child nodes to execute
 }
 ```
 
@@ -512,12 +512,12 @@ class WebhookNodeContent(BaseModel):
 ```python
 # Content structure expected by backend
 {
-  "code": str,
-  "language": str,  # "javascript" or "typescript"
-  "description": Optional[str],
-  "timeout": Optional[int],  # milliseconds
-  "sandbox": Optional[bool],  # default True
-  "execution_context": str  # "frontend" or "backend"
+    "code": str,
+    "language": str,  # "javascript" or "typescript"
+    "description": Optional[str],
+    "timeout": Optional[int],  # milliseconds
+    "sandbox": Optional[bool],  # default True
+    "execution_context": str,  # "frontend" or "backend"
 }
 ```
 
