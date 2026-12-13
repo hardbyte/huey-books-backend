@@ -68,6 +68,7 @@ def test_a_parent_sees_the_optional_plan(client, parent, fake_stripe):
         "supporting": False,
         "expiration": None,
         "can_manage": False,
+        "supported_by": None,
         "plans": [
             {
                 "price_id": MONTHLY,

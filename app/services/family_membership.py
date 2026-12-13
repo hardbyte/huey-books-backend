@@ -39,6 +39,9 @@ class Membership:
     expiration: datetime | None
     can_manage: bool
     plans: list[Plan]
+    # Another grown-up on one of the parent's children who pays, if the
+    # parent doesn't.
+    supported_by: str | None = None
 
 
 class FamilyBillingUnavailable(Exception):
@@ -95,11 +98,20 @@ async def get_membership(session: AsyncSession, parent: User) -> Membership:
             plans.append(await _plan(price_id))
         except Exception as e:
             logger.error("Family price lookup failed", price_id=price_id, error=str(e))
+    supported_by = None
+    if not _is_supporting(subscription):
+        from app.services.guardians import list_co_guardians
+
+        for other in await list_co_guardians(session, parent):
+            if _is_supporting(await _subscription(session, other)):
+                supported_by = other.name
+                break
     return Membership(
         supporting=_is_supporting(subscription),
         expiration=subscription.expiration if subscription else None,
         can_manage=bool(subscription and subscription.stripe_customer_id),
         plans=plans,
+        supported_by=supported_by,
     )
 
 

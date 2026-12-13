@@ -14,6 +14,7 @@ emailed when the child logs reading and can send encouragement back.
 |---|---|
 | `parents`, `public_readers` | The grown-ups and children (joined-table user inheritance) |
 | `reader_guardians` | Who looks after which child: one row per grown-up and child, with who added them. Every ownership check reads this table |
+| `guardian_invitations`, `guardian_invitation_readers` | An emailed invitation for another grown-up, and the children it covers: hashed token, 14-day expiry |
 | `supporter_invitations` | Emailed invitations: hashed single-use token, 14-day expiry, the supporter's name and the nickname the child knows them by |
 | `supporter_reader_association` | An accepted supporter link: nickname, `is_active` (paused by the parent when false), `allow_free_text`, `allow_email` (paused by the supporter when false), `last_alerted_at` |
 | `events` titled `Reader timeline event: Reading logged` | The child's reading log; the outbox turns each into a `CollectionItemActivity` and supporter alerts |
@@ -47,6 +48,34 @@ Accepting links the invited address to the child. A new address becomes a
 `Supporter` account; an address that already has an account is linked to it
 without changing it or signing anyone in, and the response is the same either
 way.
+
+## Grown-ups
+
+Every grown-up on a child has the same rights over it: profile, reading log,
+supporters and cheers. A child can have up to four grown-ups.
+
+| Endpoint | Does |
+|---|---|
+| `GET /v1/family/children/{id}/guardians` | The child's grown-ups, whether you can remove each, and pending invitations |
+| `POST /v1/family/guardian-invitations` | Email an invitation covering one or more of your children; inviting the same address again replaces your earlier one |
+| `DELETE /v1/family/guardian-invitations/{id}` | Withdraw an invitation you sent |
+| `DELETE /v1/family/children/{id}/guardians/{user_id}` | Leave (your own id), or remove a grown-up you invited |
+| `GET /v1/family/co-guardians` | Grown-ups who share a child with you; `POST /v1/family/children` takes `share_with` to add a new child for them too |
+| `POST /v1/guardian-invitations/preview` | No sign-in: the inviter's first name and a masked address, never the children's names |
+| `POST /v1/guardian-invitations/accept` | Signed in with the invited address only |
+
+Accepting grants control of a child, so unlike a supporter invitation the link
+alone is not enough: the person signs in with the invited address. A public,
+student or supporter account becomes a parent account; staff and school
+accounts are refused.
+
+Nobody can be locked out by another adult: anyone can leave, a grown-up can
+remove only someone they invited, and nobody can remove the grown-up who
+created the child. Deleting a child is allowed only for its last grown-up.
+
+A plan stays with whoever pays. `GET /v1/family/membership` returns
+`supported_by` with the payer's name when another grown-up on one of your
+children supports Huey and you don't.
 
 ## Cheers
 
