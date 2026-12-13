@@ -74,7 +74,12 @@ export class RenderedQuestion {
       await expect.poll(() => {
         if (this.error) throw this.error;
         return this.revision;
-      }, { message: 'Answering must advance to a new complete question' }).toBeGreaterThan(before);
+      }, {
+        message: 'Answering must advance to a new complete question',
+        // A request that reopens a dropped database connection can take just
+        // over 20s on the development instance; that's slow, not broken.
+        timeout: 45_000,
+      }).toBeGreaterThan(before);
     }
     if (punchlineMessage) {
       await expect(punchlineMessage, 'Answering a joke must render its selected punchline')
