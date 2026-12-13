@@ -185,7 +185,6 @@ def record_response(
             "answer": response.answer,
             "user_agent": (user_agent or "")[:300],
         },
-        school=getattr(user, "school", None),
         account=user,
     )
     logger.info(
@@ -275,8 +274,8 @@ def prepare(
             result.skipped[recipient.user_id] = reason
             continue
         fields = {
-            **response_links(html_template, campaign, user.id, test),
             **recipient.merge_fields,
+            **response_links(html_template, campaign, user.id, test),
         }
         result.queued.append(
             RenderedEmail(

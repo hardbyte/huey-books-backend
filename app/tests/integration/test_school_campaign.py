@@ -10,6 +10,7 @@ from app.models.educator import Educator
 from app.models.event import Event
 from app.models.event_outbox import EventOutbox
 from app.services import school_campaign as campaign
+from app.services.broadcast import make_unsubscribe_token
 
 SUBJECT = "$school_name's year with Huey"
 HTML = (
@@ -280,7 +281,7 @@ def test_answer_page_records_nothing_until_posted(client, session, test_school):
             Event.title == campaign.RESPONSE_EVENT_TITLE, Event.user_id == user.id
         )
     ).one()
-    assert event.school_id == test_school.id
+    assert event.school_id is None
     assert event.info["user_agent"] == "Mail/1.0"
 
 
@@ -305,6 +306,9 @@ def test_answers_from_test_emails_are_not_recorded(client, session, test_school)
     assert _answers(session, user) == []
 
 
-def test_answer_with_bad_token_is_rejected(client):
-    assert client.get("/v1/email/respond?token=garbage").status_code == 400
-    assert client.post("/v1/email/respond?token=garbage").status_code == 400
+def test_answer_with_bad_or_unsubscribe_token_is_rejected(client, session, test_school):
+    user = _educator(session, test_school.id)
+    unsubscribe_token = make_unsubscribe_token(user.id)
+    for token in ("garbage", unsubscribe_token):
+        assert client.get(f"/v1/email/respond?token={token}").status_code == 400
+        assert client.post(f"/v1/email/respond?token={token}").status_code == 400
