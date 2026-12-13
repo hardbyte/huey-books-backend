@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.api.common.workspace_errors import WorkspaceRoute
@@ -12,7 +12,7 @@ from app.api.dependencies.async_db_dep import DBSessionDep
 from app.api.dependencies.security import get_current_active_user
 from app.models.user import User
 from app.schemas.recommendations import ReadingAbilityKey
-from app.services import family
+from app.services import family, family_membership
 
 router = APIRouter(tags=["Family"], route_class=WorkspaceRoute)
 
@@ -243,3 +243,56 @@ async def accept_supporter_invitation(body: InvitationTokenIn, session: DBSessio
         supporter_name=invitation.name,
         accepted=True,
     )
+
+
+class PlanOut(BaseModel):
+    price_id: str
+    interval: Optional[str] = None
+    unit_amount: Optional[int] = None
+    currency: str
+
+
+class MembershipOut(BaseModel):
+    supporting: bool
+    expiration: Optional[datetime] = None
+    can_manage: bool
+    plans: list[PlanOut]
+
+
+class CheckoutIn(BaseModel):
+    price_id: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class RedirectOut(BaseModel):
+    url: str
+
+
+@router.get("/family/membership", response_model=MembershipOut)
+async def get_membership(session: DBSessionDep, actor: Parent):
+    membership = await family_membership.get_membership(session, actor)
+    return MembershipOut(
+        supporting=membership.supporting,
+        expiration=membership.expiration,
+        can_manage=membership.can_manage,
+        plans=[PlanOut(**vars(plan)) for plan in membership.plans],
+    )
+
+
+@router.post("/family/membership/checkout", response_model=RedirectOut)
+async def start_membership_checkout(
+    body: CheckoutIn, session: DBSessionDep, actor: Parent
+):
+    try:
+        url = await family_membership.start_checkout(session, actor, body.price_id)
+    except family_membership.FamilyBillingUnavailable as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    return RedirectOut(url=url)
+
+
+@router.post("/family/membership/portal", response_model=RedirectOut)
+async def open_membership_portal(session: DBSessionDep, actor: Parent):
+    try:
+        url = await family_membership.billing_portal_url(session, actor)
+    except family_membership.FamilyBillingUnavailable as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e))
+    return RedirectOut(url=url)

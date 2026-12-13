@@ -330,6 +330,9 @@ class Settings(BaseSettings):
     # One-off Stripe price ids for a "contribute a month" payment toward a
     # school's subscription (first is the default).
     STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS: Annotated[List[str], NoDecode] = []
+    # Recurring prices for the optional supporting-family plan (e.g. monthly
+    # and yearly). Empty hides the offer; families stay free either way.
+    STRIPE_FAMILY_PRICE_IDS: Annotated[List[str], NoDecode] = []
     # Notional monthly rate (in minor units, e.g. cents) used to convert a
     # pay-what-you-want contribution into a proportional access grant for a school
     # with no auto-renewing Stripe subscription: grant_days = round(amount /
@@ -367,6 +370,7 @@ class Settings(BaseSettings):
     @field_validator(
         "STRIPE_SCHOOL_PRICE_IDS",
         "STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS",
+        "STRIPE_FAMILY_PRICE_IDS",
         "STAFF_ALERT_EMAILS",
         "INVOICE_FIRST_COUNTRY_CODES",
         mode="before",
