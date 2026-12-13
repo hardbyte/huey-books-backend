@@ -2,11 +2,13 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.labelset import LabelOrigin, RecommendStatus
 from app.schemas.ai_assistance import AIAssistance
 from app.schemas.recommendations import HueKeys, ReadingAbilityKey
+
+MAX_HUEY_SUMMARY_LENGTH = 1000
 
 
 class LabelSetReviewIn(BaseModel):
@@ -25,6 +27,14 @@ class LabelSetReviewIn(BaseModel):
     notes: Optional[str] = None
     confirmed_existing: Optional[bool] = None
     ai_assistance: AIAssistance | None = None
+    huey_summary: str | None = Field(default=None, max_length=MAX_HUEY_SUMMARY_LENGTH)
+
+    @field_validator("huey_summary", mode="before")
+    @classmethod
+    def strip_huey_summary(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @model_validator(mode="after")
     def valid_labels(self):
@@ -82,6 +92,7 @@ class LabelSetReviewDetail(BaseModel):
     notes: Optional[str] = None
     confirmed_existing: Optional[bool] = None
     ai_assistance: AIAssistance | None = None
+    huey_summary: str | None = None
 
     created_at: datetime
     updated_at: datetime
@@ -105,6 +116,8 @@ class ReviewQueueItem(BaseModel):
     min_age: int | None = None
     max_age: int | None = None
     recommend_status: RecommendStatus | None = None
+    huey_summary: str | None = None
+    summary_origin: LabelOrigin | None = None
     school_count: int = 0
     collection_frequency: int = 0
     review_count: int = 0

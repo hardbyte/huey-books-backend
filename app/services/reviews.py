@@ -163,6 +163,8 @@ def _promote_review_to_canonical(
         reading_ability_origin=origin if review_data.reading_ability_key else None,
         recommend_status=review_data.recommend_status,
         recommend_status_origin=origin if review_data.recommend_status else None,
+        huey_summary=review_data.huey_summary,
+        summary_origin=origin if review_data.huey_summary else None,
         checked=True if mark_checked else labelset.checked,
         labelled_by_user_id=account.id,
     )

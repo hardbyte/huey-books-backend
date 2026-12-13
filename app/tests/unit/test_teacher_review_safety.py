@@ -94,3 +94,87 @@ def test_new_research_record_does_not_inherit_an_old_model():
 def test_invalid_review_labels_rejected(values):
     with pytest.raises(ValidationError):
         LabelSetReviewIn(**values)
+
+
+def test_review_summary_is_stripped_and_blank_means_not_provided():
+    assert (
+        LabelSetReviewIn(huey_summary="  A kind bear.  ").huey_summary == "A kind bear."
+    )
+    assert LabelSetReviewIn(huey_summary="   ").huey_summary is None
+
+
+def test_review_summary_rejects_over_1000_characters():
+    assert LabelSetReviewIn(huey_summary="a" * 1000).huey_summary
+    with pytest.raises(ValidationError):
+        LabelSetReviewIn(huey_summary="a" * 1001)
+
+
+def _submit_summary_review(
+    account_type: UserAccountType, labelset: SimpleNamespace, **review_fields
+):
+    labelsets = MagicMock()
+    labelsets.get_for_review.return_value = (
+        labelset,
+        {"reading_ability_keys": []},
+    )
+    labelsets.patch.side_effect = lambda session, target, data, commit=False: (
+        labelset_repository.patch(session, target, data, commit=commit)
+    )
+    reviews = MagicMock()
+    ReviewService(labelsets=labelsets, reviews=reviews).submit(
+        MagicMock(),
+        MagicMock(),
+        SimpleNamespace(id=uuid4(), type=account_type, is_active=True, school_id=1),
+        LabelSetReviewIn(**review_fields),
+    )
+    return reviews
+
+
+def _labelset(**overrides) -> SimpleNamespace:
+    fields = dict(
+        id=1,
+        checked=None,
+        min_age=None,
+        max_age=None,
+        huey_summary="Old blurb...",
+        summary_origin=LabelOrigin.AI_ASSISTED,
+        info={},
+    )
+    return SimpleNamespace(**{**fields, **overrides})
+
+
+def test_staff_summary_is_promoted_with_human_origin():
+    labelset = _labelset()
+    reviews = _submit_summary_review(
+        UserAccountType.WRIVETED, labelset, huey_summary="A kind bear learns to share."
+    )
+    assert labelset.huey_summary == "A kind bear learns to share."
+    assert labelset.summary_origin == LabelOrigin.HUMAN
+    assert reviews.upsert_review.call_args.kwargs["data"].huey_summary
+
+
+def test_educator_summary_does_not_overwrite_human_summary():
+    labelset = _labelset(
+        huey_summary="Staff written.", summary_origin=LabelOrigin.HUMAN
+    )
+    _submit_summary_review(
+        UserAccountType.EDUCATOR, labelset, huey_summary="Educator rewrite."
+    )
+    assert labelset.huey_summary == "Staff written."
+    assert labelset.summary_origin == LabelOrigin.HUMAN
+
+
+def test_educator_summary_overwrites_ai_summary_with_educator_origin():
+    labelset = _labelset()
+    _submit_summary_review(
+        UserAccountType.EDUCATOR, labelset, huey_summary="Educator rewrite."
+    )
+    assert labelset.huey_summary == "Educator rewrite."
+    assert labelset.summary_origin == LabelOrigin.EDUCATOR
+
+
+def test_omitted_summary_leaves_labelset_summary_untouched():
+    labelset = _labelset()
+    _submit_summary_review(UserAccountType.WRIVETED, labelset, notes="Checked.")
+    assert labelset.huey_summary == "Old blurb..."
+    assert labelset.summary_origin == LabelOrigin.AI_ASSISTED

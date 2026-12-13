@@ -72,6 +72,40 @@ def test_confirm_multiple_existing_levels_preserves_labels(
     assert ambiguous.status_code == 422, ambiguous.text
 
 
+def test_staff_review_summary_round_trips_and_promotes(
+    client, session, test_wrivetedadmin_account_headers
+):
+    work = Work(title="Summary review fixture", type=WorkType.BOOK)
+    session.add(work)
+    session.flush()
+    labels = LabelSet(
+        work_id=work.id,
+        huey_summary="Truncated retailer blurb...",
+        summary_origin=LabelOrigin.AI_ASSISTED,
+    )
+    session.add(labels)
+    session.commit()
+    path = f"/v1/work/{work.id}/reviews"
+    with patch("app.api.reviews.enqueue_debounced_mv_refresh"):
+        response = client.post(
+            path,
+            headers=test_wrivetedadmin_account_headers,
+            json={"huey_summary": "  A kind bear learns to share.  "},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["huey_summary"] == "A kind bear learns to share."
+    session.refresh(labels)
+    assert labels.huey_summary == "A kind bear learns to share."
+    assert labels.summary_origin == LabelOrigin.HUMAN
+
+    too_long = client.post(
+        path,
+        headers=test_wrivetedadmin_account_headers,
+        json={"huey_summary": "a" * 1001},
+    )
+    assert too_long.status_code == 422
+
+
 def test_teacher_review_authority_and_provenance(
     client, session, test_schooladmin_account_headers
 ):

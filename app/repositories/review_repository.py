@@ -66,6 +66,7 @@ class ReviewRepositoryImpl:
             "expected_reading_ability_keys",
             "confirmed_existing",
             "ai_assistance",
+            "huey_summary",
         ]
         input_data = data.model_dump(exclude_none=True, mode="json")
         for field in assessment_fields:
@@ -223,6 +224,8 @@ class ReviewRepositoryImpl:
                 LabelSet.min_age,
                 LabelSet.max_age,
                 LabelSet.recommend_status,
+                LabelSet.huey_summary,
+                LabelSet.summary_origin,
                 func.coalesce(cf.c.school_count, 0).label("school_count"),
                 func.coalesce(cf.c.collection_frequency, 0).label(
                     "collection_frequency"
@@ -343,6 +346,8 @@ class ReviewRepositoryImpl:
                     "min_age": row.min_age,
                     "max_age": row.max_age,
                     "recommend_status": row.recommend_status,
+                    "huey_summary": row.huey_summary,
+                    "summary_origin": row.summary_origin,
                     "school_count": row.school_count,
                     "collection_frequency": row.collection_frequency,
                     "review_count": row.review_count,

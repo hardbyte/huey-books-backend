@@ -9,10 +9,13 @@ Covers two behaviours of ``review_repository.get_review_queue``:
 
 import uuid
 
+from sqlalchemy import select
+
 from app.models.edition import Edition
 from app.models.labelset import LabelOrigin, LabelSet
 from app.models.work import Work, WorkType
 from app.repositories.review_repository import review_repository
+from app.schemas.review import ReviewQueueItem
 
 
 def _unique_isbn() -> str:
@@ -102,3 +105,28 @@ async def test_review_queue_human_reviewed_filter_excludes_unchecked(async_sessi
         db=async_session, status="human_reviewed", limit=100_000
     )
     assert work.id not in [i["work_id"] for i in items]
+
+
+async def test_review_queue_includes_summary_and_origin(async_session):
+    work = await _make_work(
+        async_session,
+        title=f"Summary {uuid.uuid4().hex[:8]}",
+        cover_url=None,
+        hue_origin=LabelOrigin.CLUSTER_RELEVANCE,
+        checked=False,
+    )
+    labelset = (
+        await async_session.execute(select(LabelSet).where(LabelSet.work_id == work.id))
+    ).scalar_one()
+    labelset.huey_summary = "A kind bear learns to share."
+    labelset.summary_origin = LabelOrigin.HUMAN
+    await async_session.commit()
+
+    items, _ = await review_repository.get_review_queue(
+        db=async_session, status="all", limit=100_000
+    )
+
+    item = next(i for i in items if i["work_id"] == work.id)
+    assert item["huey_summary"] == "A kind bear learns to share."
+    assert item["summary_origin"] == LabelOrigin.HUMAN
+    assert ReviewQueueItem(**item).summary_origin == LabelOrigin.HUMAN
