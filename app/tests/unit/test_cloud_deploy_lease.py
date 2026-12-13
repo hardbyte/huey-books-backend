@@ -1,6 +1,7 @@
 import json
 import subprocess
 from dataclasses import asdict
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -68,14 +69,20 @@ class FakeBuilds:
         self.states = {"build": "WORKING", **(states or {})}
         self.newer = list(newer)
         self.rollouts = list(active_rollouts)
+        self.region = "region"
+        self.finish_time = "2026-01-01T00:00:00Z"
 
     def active_rollouts(self):
         return self.rollouts.pop(0) if self.rollouts else []
 
-    def describe(self, build_id):
+    def describe(self, build_id, region=None):
         if build_id not in self.states:
             return None
-        return {"id": build_id, "status": self.states[build_id]}
+        return {
+            "id": build_id,
+            "status": self.states[build_id],
+            "finishTime": self.finish_time,
+        }
 
     def newer_than(self, build):
         assert build["id"] == "build"
@@ -240,3 +247,29 @@ def test_failed_conditional_delete_retains_receipt(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         module.release_lease("project", "build", path)
     assert path.exists()
+
+
+def test_takeover_waits_until_a_failed_build_has_been_finished_a_while(
+    tmp_path, monkeypatch
+):
+    storage = Mock(
+        side_effect=[precondition_failed(), '{"generation":"41"}', '{"owner":"holder"}']
+    )
+    monkeypatch.setattr(module, "command", storage)
+    builds = FakeBuilds({"holder": "FAILURE"})
+    builds.finish_time = datetime.now(timezone.utc).isoformat()
+    with pytest.raises(TimeoutError):
+        acquire(tmp_path / "receipt.json", builds, wait_seconds=0)
+
+
+def test_takeover_stops_when_the_stale_lease_cannot_be_deleted(tmp_path, monkeypatch):
+    holder = ['{"generation":"41"}', '{"owner":"holder","region":"other"}']
+    storage = Mock(
+        side_effect=[precondition_failed(), *holder, precondition_failed(), *holder]
+    )
+    monkeypatch.setattr(module, "command", storage)
+    builds = FakeBuilds({"holder": "FAILURE"})
+    builds.describe = Mock(wraps=builds.describe)
+    with pytest.raises(subprocess.CalledProcessError):
+        acquire(tmp_path / "receipt.json", builds)
+    builds.describe.assert_any_call("holder", "other")

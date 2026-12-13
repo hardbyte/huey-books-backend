@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,8 @@ FINISHED_BUILD_STATES = {
 }
 SUPERSEDING_BUILD_STATES = {"PENDING", "QUEUED", "WORKING", "SUCCESS"}
 ACTIVE_ROLLOUT_STATES = "IN_PROGRESS PENDING PENDING_RELEASE CANCELLING"
+# Repair automation starts its rollback rollout shortly after a rollout fails.
+REPAIR_START_GRACE = timedelta(minutes=5)
 
 
 class Superseded(RuntimeError):
@@ -86,7 +88,9 @@ class Builds:
     project: str
     region: str
 
-    def describe(self, build_id: str) -> dict[str, Any] | None:
+    def describe(
+        self, build_id: str, region: str | None = None
+    ) -> dict[str, Any] | None:
         try:
             build = gcloud_json(
                 [
@@ -94,7 +98,7 @@ class Builds:
                     "describe",
                     build_id,
                     f"--project={self.project}",
-                    f"--region={self.region}",
+                    f"--region={region or self.region}",
                 ]
             )
         except subprocess.CalledProcessError as error:
@@ -106,6 +110,8 @@ class Builds:
         return build
 
     def newer_than(self, build: dict[str, Any]) -> list[dict[str, Any]]:
+        if not build.get("buildTriggerId"):
+            return []
         return json_list(
             gcloud_json(
                 [
@@ -156,24 +162,41 @@ def assert_lease(project: str, owner: str, path: Path) -> Lease:
     return lease
 
 
-def current_holder(url: str) -> tuple[str, str] | None:
-    """Return the (generation, owner) of the lock, or None if it is free."""
+@dataclass(frozen=True)
+class Holder:
+    generation: str
+    owner: str
+    region: str | None
+
+
+def current_holder(url: str) -> Holder | None:
     try:
         metadata = json.loads(command(["objects", "describe", url, "--format=json"]))
         generation = str(metadata["generation"])
         stored = json.loads(command(["cat", f"{url}#{generation}"]))
     except subprocess.CalledProcessError:
         return None
-    owner = stored.get("owner") if isinstance(stored, dict) else None
-    return generation, owner if isinstance(owner, str) else ""
+    if not isinstance(stored, dict):
+        stored = {}
+    owner = stored.get("owner")
+    region = stored.get("region")
+    return Holder(
+        generation,
+        owner if isinstance(owner, str) else "",
+        region if isinstance(region, str) else None,
+    )
 
 
-def try_create(url: str, owner: str) -> bool:
+def try_create(url: str, owner: str, region: str) -> bool:
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "lease.json"
         source.write_text(
             json.dumps(
-                {"owner": owner, "created": datetime.now(timezone.utc).isoformat()}
+                {
+                    "owner": owner,
+                    "region": region,
+                    "created": datetime.now(timezone.utc).isoformat(),
+                }
             )
         )
         try:
@@ -181,6 +204,15 @@ def try_create(url: str, owner: str) -> bool:
         except subprocess.CalledProcessError:
             return False
     return True
+
+
+def finished(build: dict[str, Any] | None, now: datetime) -> bool:
+    if build is None:
+        return True
+    if build.get("status") not in FINISHED_BUILD_STATES:
+        return False
+    finish_time = datetime.fromisoformat(build["finishTime"].replace("Z", "+00:00"))
+    return now - finish_time >= REPAIR_START_GRACE
 
 
 def log(message: str) -> None:
@@ -211,7 +243,7 @@ def acquire_lease(
             raise Superseded(
                 f"Build {newer[0]['id']} for a newer commit will deploy this change"
             )
-        if try_create(url, owner):
+        if try_create(url, owner, builds.region):
             break
         holder = current_holder(url)
         if holder is None:
@@ -220,27 +252,28 @@ def acquire_lease(
                 raise RuntimeError("Cannot create the deployment lease")
             continue
         unexplained_failures = 0
-        generation, holder_owner = holder
-        holder_build = builds.describe(holder_owner) if holder_owner else None
-        holder_finished = (
-            holder_build is None or holder_build.get("status") in FINISHED_BUILD_STATES
+        holder_build = (
+            builds.describe(holder.owner, holder.region) if holder.owner else None
         )
+        holder_finished = finished(holder_build, datetime.now(timezone.utc))
         # Repair automation keeps rolling back after a failed build has ended.
         recovering = holder_finished and bool(builds.active_rollouts())
         if holder_finished and not recovering:
             state = holder_build.get("status") if holder_build else "unknown"
-            log(f"Taking over lease left by build {holder_owner} ({state})")
+            log(f"Taking over lease left by build {holder.owner} ({state})")
             try:
-                command(["rm", url, f"--if-generation-match={generation}"])
+                command(["rm", url, f"--if-generation-match={holder.generation}"])
             except subprocess.CalledProcessError:
-                pass
+                replaced = current_holder(url)
+                if replaced is not None and replaced.generation == holder.generation:
+                    raise
             continue
         if time.monotonic() >= deadline:
-            raise TimeoutError(f"Build {holder_owner} still holds the lease")
+            raise TimeoutError(f"Build {holder.owner} still holds the lease")
         if recovering:
-            log(f"Waiting for rollouts left by build {holder_owner} to finish")
+            log(f"Waiting for rollouts left by build {holder.owner} to finish")
         else:
-            log(f"Waiting for build {holder_owner} to release the lease")
+            log(f"Waiting for build {holder.owner} to release the lease")
         time.sleep(poll_seconds)
     metadata = json.loads(command(["objects", "describe", url, "--format=json"]))
     lease = Lease(project, owner, url, str(metadata["generation"]))
@@ -261,7 +294,7 @@ def main() -> None:
     parser.add_argument("--project", required=True)
     parser.add_argument("--owner", required=True)
     parser.add_argument("--region")
-    parser.add_argument("--wait-seconds", type=float, default=4500)
+    parser.add_argument("--wait-seconds", type=float, default=3600)
     parser.add_argument(
         "--file", type=Path, default=Path("/workspace/chat-deploy-lease.json")
     )
