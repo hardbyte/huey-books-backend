@@ -167,11 +167,16 @@ async def share_new_child(
         raise WorkspaceConflict(
             f"A child can have up to {MAX_GUARDIANS_PER_CHILD} grown-ups"
         )
+    if set(user_ids) - allowed:
+        raise WorkspaceInvalid(
+            "You can only share with grown-ups on your other children"
+        )
+    # Lock the recipients, as add_child and accept do, so their child cap holds
+    # against their own concurrent adds and accepts.
+    await session.execute(
+        select(User.id).where(User.id.in_(user_ids)).order_by(User.id).with_for_update()
+    )
     for user_id in user_ids:
-        if user_id not in allowed:
-            raise WorkspaceInvalid(
-                "You can only share with grown-ups on your other children"
-            )
         if await _count_children(session, user_id) >= MAX_CHILDREN:
             raise WorkspaceConflict(
                 f"That grown-up already looks after {MAX_CHILDREN} children"
@@ -371,7 +376,12 @@ async def accept_guardian_invitation(
     if invitation.accepted_at is not None:
         if invitation.accepted_by != actor.id:
             raise WorkspaceNotFound(GUARDIAN_INVITATION_INVALID)
-        return children
+        # A replay shows only the children the person still looks after.
+        return [
+            c
+            for c in children
+            if await session.get(ReaderGuardian, (c.id, actor.id)) is not None
+        ]
     if not can_become_parent(actor):
         raise WorkspaceForbidden(
             "This account is a school or staff account, so it can't look after "
@@ -383,6 +393,22 @@ async def accept_guardian_invitation(
         await _promote_to_parent(session, actor, joined_name)
     await session.execute(select(User.id).where(User.id == actor_id).with_for_update())
 
+    # Lock the children, then keep only those the inviter still looks after:
+    # an invitation stops granting a child once its sender leaves or is removed.
+    await session.execute(
+        select(PublicReader.id)
+        .where(PublicReader.id.in_([c.id for c in children]))
+        .order_by(PublicReader.id)
+        .with_for_update()
+    )
+    children = [
+        c
+        for c in children
+        if invitation.invited_by is not None
+        and await session.get(ReaderGuardian, (c.id, invitation.invited_by)) is not None
+    ]
+    if not children:
+        raise WorkspaceNotFound(GUARDIAN_INVITATION_INVALID)
     new = [
         c
         for c in children
@@ -394,9 +420,6 @@ async def accept_guardian_invitation(
             "and accepting would take you past that."
         )
     for child in new:
-        await session.execute(
-            select(PublicReader.id).where(PublicReader.id == child.id).with_for_update()
-        )
         if await _count_guardians(session, child.id) >= MAX_GUARDIANS_PER_CHILD:
             raise WorkspaceConflict(
                 f"{_child_name(child)} already has {MAX_GUARDIANS_PER_CHILD} grown-ups"

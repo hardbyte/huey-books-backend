@@ -317,3 +317,56 @@ def test_other_grown_ups_see_who_supports_the_family(client, session, shared):
         session.execute(delete(Subscription).where(Subscription.parent_id == pat_id))
         session.execute(delete(Product).where(Product.id == product_id))
         session.commit()
+
+
+def test_an_invitation_stops_working_when_its_sender_leaves(
+    client, session, shared, outbox
+):
+    (pat_id, pat_headers, ava_id), (sam_id, sam_headers, _) = shared
+    nana = Supporter(name="Jo", email=f"{random_lower_string(8)}@example.com")
+    session.add(nana)
+    session.commit()
+    nana_id = nana.id
+    try:
+        invited = _invite(client, sam_headers, nana.email, [ava_id], name="Jo")
+        assert invited.status_code == 201, invited.text
+        token = _token(outbox[-1])
+        removed = client.delete(
+            f"/v1/family/children/{ava_id}/guardians/{sam_id}", headers=pat_headers
+        )
+        assert removed.status_code == 204
+
+        accepted = client.post(
+            "/v1/guardian-invitations/accept",
+            headers=_headers(nana_id),
+            json={"token": token},
+        )
+        assert accepted.status_code == 404
+        assert _guardian_ids(session, ava_id) == {pat_id}
+    finally:
+        session.rollback()
+        session.execute(delete(User).where(User.id == nana_id))
+        session.commit()
+
+
+def test_replaying_an_accepted_invitation_shows_only_current_children(
+    client, session, two_households, outbox
+):
+    (pat_id, pat_headers, ava_id), (sam_id, sam_headers, _) = two_households
+    _invite(client, pat_headers, _email_of(session, sam_id), [ava_id])
+    token = _token(outbox[0])
+    body = {"token": token}
+    assert (
+        client.post(
+            "/v1/guardian-invitations/accept", headers=sam_headers, json=body
+        ).status_code
+        == 200
+    )
+    client.delete(
+        f"/v1/family/children/{ava_id}/guardians/{sam_id}", headers=pat_headers
+    )
+    replay = client.post(
+        "/v1/guardian-invitations/accept", headers=sam_headers, json=body
+    )
+    assert replay.status_code == 200
+    assert replay.json()["children"] == []
