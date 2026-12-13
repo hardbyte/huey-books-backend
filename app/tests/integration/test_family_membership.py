@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta
 
 import pytest
+import stripe
 from sqlalchemy import delete
 
 from app.models.product import Product
@@ -22,12 +23,15 @@ class _FakeStripe:
         class Price:
             @staticmethod
             def retrieve(price_id):
-                return {
-                    "id": price_id,
-                    "recurring": {"interval": "month"},
-                    "unit_amount": 1200,
-                    "currency": "aud",
-                }
+                return stripe.Price.construct_from(
+                    {
+                        "id": price_id,
+                        "recurring": {"interval": "month"},
+                        "unit_amount": 1200,
+                        "currency": "aud",
+                    },
+                    "sk_test_family",
+                )
 
         class _Checkout:
             class Session:

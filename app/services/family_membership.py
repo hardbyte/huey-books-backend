@@ -59,12 +59,12 @@ def _configure() -> list[str]:
 async def _plan(price_id: str) -> Plan:
     if price_id not in _price_cache:
         price = await asyncio.to_thread(stripe.Price.retrieve, price_id)
-        recurring = price.get("recurring") or {}
+        recurring = price.recurring
         _price_cache[price_id] = Plan(
             price_id=price_id,
-            interval=recurring.get("interval"),
-            unit_amount=price.get("unit_amount"),
-            currency=price.get("currency") or "",
+            interval=recurring.interval if recurring else None,
+            unit_amount=price.unit_amount,
+            currency=price.currency or "",
         )
     return _price_cache[price_id]
 
