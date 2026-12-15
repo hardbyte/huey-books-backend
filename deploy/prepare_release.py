@@ -9,6 +9,15 @@ import subprocess
 from pathlib import Path
 from typing import Any, TypedDict
 
+# Cloud Run can route a request to an instance it is still starting, so the
+# probe must notice readiness promptly rather than on a sparse schedule.
+STARTUP_PROBE_TIMING = {
+    "initialDelaySeconds": 0,
+    "periodSeconds": 1,
+    "timeoutSeconds": 1,
+    "failureThreshold": 60,
+}
+
 
 class ExpectedService(TypedDict):
     service: str
@@ -89,6 +98,8 @@ def prepare_service(
     }
     container = template["spec"]["containers"][0]
     container["image"] = pinned_image(image)
+    if "startupProbe" in container:
+        container["startupProbe"].update(STARTUP_PROBE_TIMING)
     entries = container.setdefault("env", [])
     entries[:] = [
         entry for entry in entries if entry["name"] != "WRIVETED_INTERNAL_API"

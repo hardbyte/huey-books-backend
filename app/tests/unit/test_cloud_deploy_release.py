@@ -75,6 +75,33 @@ def test_release_freezes_runtime_configuration_without_owning_traffic():
     assert template["metadata"]["labels"]["huey-release"] == "release-one"
 
 
+def test_startup_probe_keeps_its_endpoint_and_polls_every_second():
+    source = service()
+    source["spec"]["template"]["spec"]["containers"][0]["startupProbe"] = {
+        "httpGet": {"path": "/", "port": 8080},
+        "initialDelaySeconds": 5,
+        "periodSeconds": 8,
+        "timeoutSeconds": 4,
+        "failureThreshold": 10,
+    }
+    rendered = module.prepare_service(
+        source,
+        "new@sha256:" + "a" * 64,
+        "release-one",
+        "https://pinned.example.invalid",
+    )
+    probe = rendered["spec"]["template"]["spec"]["containers"][0]["startupProbe"]
+    assert probe == {
+        "httpGet": {"path": "/", "port": 8080},
+        **module.STARTUP_PROBE_TIMING,
+    }
+    assert (
+        probe["initialDelaySeconds"]
+        + probe["periodSeconds"] * probe["failureThreshold"]
+        <= 240
+    )
+
+
 def test_template_preserves_custom_audience_and_scaling_configuration():
     source = service()
     source["metadata"]["annotations"].update(
