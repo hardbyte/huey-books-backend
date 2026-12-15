@@ -39,16 +39,25 @@ class ChildOut(BaseModel):
     name: str
     age: Optional[int] = None
     reading_ability: Optional[str] = None
+    # Set for a school's student: the school manages the profile and decides
+    # who else looks after them.
+    school_name: Optional[str] = None
 
 
-def _child_out(child) -> ChildOut:
+def _child_out(child, school_name: Optional[str] = None) -> ChildOut:
     attributes = child.huey_attributes or {}
     return ChildOut(
         id=child.id,
         name=child.first_name or child.name,
         age=attributes.get("age"),
         reading_ability=family.reading_ability_of(child),
+        school_name=school_name,
     )
+
+
+async def _children_out(session, children) -> list[ChildOut]:
+    schools = await family.school_names(session, children)
+    return [_child_out(c, schools.get(c.id)) for c in children]
 
 
 class SupporterInviteIn(BaseModel):
@@ -101,7 +110,7 @@ class InvitationPreviewOut(BaseModel):
 
 @router.get("/family/children", response_model=list[ChildOut])
 async def list_children(session: DBSessionDep, actor: Parent):
-    return [_child_out(c) for c in await family.list_children(session, actor)]
+    return await _children_out(session, await family.list_children(session, actor))
 
 
 @router.post(
@@ -287,6 +296,7 @@ class GuardianInviteIn(BaseModel):
 class GuardianInvitationPreviewOut(BaseModel):
     invitee_name: str
     inviter_first_name: Optional[str] = None
+    school_name: Optional[str] = None
     email_hint: str
     accepted: bool
 
@@ -373,12 +383,15 @@ async def revoke_guardian_invitation(
 )
 async def preview_guardian_invitation(body: InvitationTokenIn, session: DBSessionDep):
     """Before sign-in: who sent it and which address to sign in with."""
-    invitation, inviter_first_name = await guardians.preview_guardian_invitation(
-        session, body.token
-    )
+    (
+        invitation,
+        inviter_first_name,
+        school_name,
+    ) = await guardians.preview_guardian_invitation(session, body.token)
     return GuardianInvitationPreviewOut(
         invitee_name=invitation.name,
         inviter_first_name=inviter_first_name,
+        school_name=school_name,
         email_hint=_email_hint(invitation.email),
         accepted=invitation.accepted_at is not None,
     )
@@ -392,7 +405,79 @@ async def accept_guardian_invitation(
 ):
     """Signed in with the invited address: look after the invited children."""
     children = await guardians.accept_guardian_invitation(session, actor, body.token)
-    return GuardianAcceptOut(children=[_child_out(c) for c in children])
+    return GuardianAcceptOut(children=await _children_out(session, children))
+
+
+class StudentGuardianOut(BaseModel):
+    user_id: UUID
+    name: str
+    email: Optional[str] = None
+
+
+class StudentGuardiansOut(BaseModel):
+    guardians: list[StudentGuardianOut]
+    invitations: list[GuardianInvitationOut]
+
+
+class StudentGuardianInviteIn(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    email: EmailStr
+
+
+Staff = Annotated[User, Depends(get_current_active_user)]
+
+
+@router.get("/students/{student_id}/guardians", response_model=StudentGuardiansOut)
+async def list_student_guardians(student_id: UUID, session: DBSessionDep, actor: Staff):
+    """For the student's school: the grown-ups who follow them at home."""
+    people, pending = await guardians.list_student_guardians(session, actor, student_id)
+    return StudentGuardiansOut(
+        guardians=[
+            StudentGuardianOut(user_id=u.id, name=u.name, email=u.email) for u in people
+        ],
+        invitations=pending,
+    )
+
+
+@router.post(
+    "/students/{student_id}/guardian-invitations",
+    response_model=GuardianInvitationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_student_guardian(
+    student_id: UUID,
+    body: StudentGuardianInviteIn,
+    session: DBSessionDep,
+    actor: Staff,
+):
+    """For the student's school: email a grown-up an invitation to follow them."""
+    return await guardians.invite_student_guardian(
+        session, actor, student_id, name=body.name, email=str(body.email)
+    )
+
+
+@router.delete(
+    "/students/{student_id}/guardian-invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_student_guardian_invitation(
+    student_id: UUID, invitation_id: UUID, session: DBSessionDep, actor: Staff
+):
+    await guardians.revoke_student_guardian_invitation(
+        session, actor, student_id, invitation_id
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/students/{student_id}/guardians/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_student_guardian(
+    student_id: UUID, user_id: UUID, session: DBSessionDep, actor: Staff
+):
+    await guardians.remove_student_guardian(session, actor, student_id, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 class PlanOut(BaseModel):

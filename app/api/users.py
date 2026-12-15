@@ -3,6 +3,7 @@ import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Security
+from fastapi_permissions import has_permission  # type: ignore[import-untyped]
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -109,6 +110,24 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Email already exists")
 
 
+def _refuse_family_only_access(user: User, principals: list, permission: str) -> None:
+    """A family grown-up can log a student's reading but not change their account.
+
+    Looking after a reader grants ``parent:{reader_id}``, which allows everything
+    on the reader. For a school's student, only the school (or the student) may
+    edit the account or sign in as it.
+    """
+    family = f"parent:{user.id}"
+    if user.type != UserAccountType.STUDENT or family not in principals:
+        return
+    others = [p for p in principals if p != family]
+    if not has_permission(others, permission, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The student's school manages this account",
+        )
+
+
 @router.get("/user/{user_id}", response_model=SpecificUserDetail)
 async def get_user(user: User = Permission("details", get_user_from_id)):
     logger.info("Retrieving details on one user", user=user)
@@ -127,6 +146,7 @@ async def update_user(
     user: User = Permission("update", get_user_from_id),
     principals=Depends(get_active_principals),
 ):
+    _refuse_family_only_access(user, principals, "update")
     try:
         validate_account_access_change(
             session, user, user_update, is_staff="role:admin" in principals
@@ -169,10 +189,12 @@ async def update_user(
 )
 def magic_link_endpoint(
     user=Permission("update", get_user_from_id),
+    principals=Depends(get_active_principals),
 ):
     """
     Create a Wriveted API magic-link token for a user.
     """
+    _refuse_family_only_access(user, principals, "update")
     logger.info("Generating magic link access-token for user", user=user)
     wriveted_access_token = create_user_access_token(
         user, expires_delta=datetime.timedelta(days=90)
