@@ -370,3 +370,9 @@ def test_replaying_an_accepted_invitation_shows_only_current_children(
     )
     assert replay.status_code == 200
     assert replay.json()["children"] == []
+
+
+def test_a_shared_child_is_in_the_profile_list(client, shared):
+    (pat_id, _, ava_id), (sam_id, sam_headers, leo_id) = shared
+    me = client.get("/v1/auth/me", headers=sam_headers).json()
+    assert {c["id"] for c in me["user"]["children"]} == {str(ava_id), str(leo_id)}

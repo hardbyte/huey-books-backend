@@ -238,3 +238,14 @@ def test_an_invitation_stops_working_once_the_student_is_inactive(
         )
         is None
     )
+
+
+def test_the_profile_picker_lists_every_child_looked_after(client, linked):
+    (pat_id, pat_headers, ava_id), _, student_id = linked
+    me = client.get("/v1/auth/me", headers=pat_headers)
+    assert me.status_code == 200, me.text
+    children = me.json()["user"]["children"]
+    assert [(c["id"], c["type"]) for c in children] == [
+        (str(ava_id), "public"),
+        (str(student_id), "student"),
+    ]

@@ -57,6 +57,13 @@ class Parent(User):
         viewonly=True,
     )
 
+    @property
+    def looked_after(self) -> List["Reader"]:
+        """Every child this grown-up looks after, including shared children and
+        school students, not only those they created (``children``)."""
+        links = sorted(self.guardianships, key=lambda link: link.created_at)
+        return [link.reader for link in links]
+
     def __repr__(self) -> str:
         active = "Active" if self.is_active else "Inactive"
         return f"<Parent {self.name} - {self.readers} - {active}>"
