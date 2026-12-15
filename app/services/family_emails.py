@@ -197,6 +197,61 @@ def render_guardian_invitation(
     )
 
 
+def render_school_guardian_invitation(
+    *,
+    invitee_name: str,
+    school_name: str,
+    child_name: str,
+    accept_url: str,
+) -> RenderedEmail:
+    """Asks a family grown-up to follow a student's reading at home."""
+    invitee, school, child = (
+        escape(invitee_name),
+        escape(school_name),
+        escape(child_name),
+    )
+    subject = f"{school_name} invited you to follow {child_name}'s reading"
+    preheader = f"Log {child_name}'s reading at home and cheer them on, for free."
+    body = (
+        '<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;'
+        f"font-weight:800\">Follow {child}'s reading</h1>"
+        f'<p style="margin:0 0 14px">Hi {invitee}, {school} uses Huey Books '
+        f"with {child}'s class and has invited you to follow {child}'s reading "
+        "from home.</p>"
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="background:#FFF6CC;border-radius:12px"><tr><td style="padding:12px '
+        f'16px;{_FONT}font-size:15px">You can log the books {child} reads at '
+        "home, and invite family to cheer them on. It's free.</td></tr></table>"
+        f"{_button(accept_url, 'Join on Huey Books')}"
+        f'<p style="margin:6px 0 0;font-size:14px;color:{_MUTED}">You\'ll sign in '
+        "with this email address, using a link we send you, so there's no "
+        "password. This invitation works for 14 days.</p>"
+    )
+    footer = (
+        f"You got this because {school} entered your email address on Huey "
+        "Books. If you weren't expecting it, ignore this email and nothing "
+        "will change."
+    )
+    text = (
+        f"Hi {invitee_name},\n\n"
+        f"{school_name} uses Huey Books with {child_name}'s class and has invited "
+        f"you to follow {child_name}'s reading from home. You can log the books "
+        f"{child_name} reads at home, and invite family to cheer them on. "
+        "It's free.\n\n"
+        f"Join on Huey Books: {accept_url}\n\n"
+        "You'll sign in with this email address, using a link we send you, so "
+        "there's no password. This invitation works for 14 days.\n\n"
+        f"If you weren't expecting this from {school_name}, ignore this email "
+        "and nothing will change.\n"
+    )
+    return RenderedEmail(
+        subject=subject,
+        preheader=preheader,
+        html=_frame(preheader, body, footer),
+        text=text,
+    )
+
+
 def render_guardian_joined(
     *,
     inviter_name: str,

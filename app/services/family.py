@@ -1,8 +1,11 @@
 """A parent's management of their children's profiles and supporters.
 
-A child is a first-name-only reader profile held by the parent's account.
-Supporters are adults the parent names; they join by an emailed link and can
-be paused or removed by the parent at any time.
+A child is usually a first-name-only reader profile held by the parent's
+account. A child can also be a school's student whose school invited the
+grown-up: the school owns that profile, so the family can log reading and
+invite supporters but can't rename or delete it. Supporters are adults the
+parent names; they join by an emailed link and can be paused or removed by
+the parent at any time.
 """
 
 import hashlib
@@ -12,13 +15,17 @@ from uuid import UUID
 
 from sqlalchemy import String, cast, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import with_polymorphic
 from structlog import get_logger
 
 from app.config import get_settings
 from app.models.collection_item_activity import CollectionItemActivity
 from app.models.event import Event
 from app.models.public_reader import PublicReader
+from app.models.reader import Reader
 from app.models.reader_guardian import ReaderGuardian
+from app.models.school import School
+from app.models.student import Student
 from app.models.supporter import Supporter
 from app.models.supporter_invitation import SupporterInvitation
 from app.models.supporter_reader_association import SupporterReaderAssociation
@@ -48,25 +55,58 @@ def _require_parent(actor: User) -> None:
         raise WorkspaceForbidden("Only a parent account can manage children")
 
 
-async def list_children(session: AsyncSession, actor: User) -> list[PublicReader]:
+def children_query():
+    """Home profiles and school students, loaded whole so async code can read either."""
+    return with_polymorphic(Reader, [PublicReader, Student])
+
+
+def is_school_student(child: Reader) -> bool:
+    return isinstance(child, Student)
+
+
+def _require_family_profile(child: Reader) -> None:
+    if is_school_student(child):
+        raise WorkspaceForbidden(
+            f"{child.first_name or child.name}'s school manages their profile"
+        )
+
+
+async def school_names(
+    session: AsyncSession, children: list[Reader]
+) -> dict[UUID, str]:
+    """The school of each student among the children, by child id."""
+    ids = [c.id for c in children if is_school_student(c)]
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(Student.id, School.name)
+        .join(School, School.id == Student.school_id)
+        .where(Student.id.in_(ids))
+    )
+    return {child_id: name for child_id, name in rows.all()}
+
+
+async def list_children(session: AsyncSession, actor: User) -> list[Reader]:
     _require_parent(actor)
+    child = children_query()
     return list(
         await session.scalars(
-            select(PublicReader)
-            .join(ReaderGuardian, ReaderGuardian.reader_id == PublicReader.id)
+            select(child)
+            .join(ReaderGuardian, ReaderGuardian.reader_id == child.id)
             .where(ReaderGuardian.user_id == actor.id)
-            .order_by(PublicReader.created_at)
+            .order_by(child.created_at)
         )
     )
 
 
-async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> PublicReader:
+async def get_child(session: AsyncSession, actor: User, child_id: UUID) -> Reader:
     """A child the actor looks after, or a 404 that doesn't say whether the id exists."""
     _require_parent(actor)
+    child_type = children_query()
     child = await session.scalar(
-        select(PublicReader)
-        .join(ReaderGuardian, ReaderGuardian.reader_id == PublicReader.id)
-        .where(PublicReader.id == child_id, ReaderGuardian.user_id == actor.id)
+        select(child_type)
+        .join(ReaderGuardian, ReaderGuardian.reader_id == child_type.id)
+        .where(child_type.id == child_id, ReaderGuardian.user_id == actor.id)
     )
     if child is None:
         raise WorkspaceNotFound("Child not found")
@@ -78,7 +118,7 @@ def stored_reading_ability(level: str | None) -> list[str] | None:
     return [getattr(level, "value", level)] if level else None
 
 
-def reading_ability_of(child: PublicReader) -> str | None:
+def reading_ability_of(child: Reader) -> str | None:
     stored = (child.huey_attributes or {}).get("reading_ability")
     if isinstance(stored, list):
         return stored[0] if stored else None
@@ -125,8 +165,9 @@ async def add_child(
 
 async def update_child(
     session: AsyncSession, actor: User, child_id: UUID, changes: dict
-) -> PublicReader:
+) -> Reader:
     child = await get_child(session, actor, child_id)
+    _require_family_profile(child)
     if "name" in changes:
         child.name = child.first_name = changes["name"]
     attributes = dict(child.huey_attributes or {})
@@ -151,6 +192,7 @@ async def delete_child(session: AsyncSession, actor: User, child_id: UUID) -> No
     links. Their collection and booklists go with the user row.
     """
     child = await get_child(session, actor, child_id)
+    _require_family_profile(child)
     others = await session.scalar(
         select(func.count()).where(
             ReaderGuardian.reader_id == child.id, ReaderGuardian.user_id != actor.id
@@ -228,7 +270,7 @@ async def invite_supporter(
     child = await get_child(session, actor, child_id)
     # Serialise invitations for this child so the cap holds under concurrency.
     await session.execute(
-        select(PublicReader.id).where(PublicReader.id == child.id).with_for_update()
+        select(Reader.id).where(Reader.id == child.id).with_for_update()
     )
     email = email.strip().lower()
     now = datetime.now(timezone.utc)
@@ -374,10 +416,10 @@ async def _open_invitation(
 
 async def preview_invitation(
     session: AsyncSession, token: str
-) -> tuple[SupporterInvitation, PublicReader, User | None]:
+) -> tuple[SupporterInvitation, Reader, User | None]:
     """What the accept page shows before the supporter says yes."""
     invitation = await _open_invitation(session, token)
-    child = await session.get(PublicReader, invitation.reader_id)
+    child = await session.get(Reader, invitation.reader_id)
     inviter = (
         await session.get(User, invitation.invited_by)
         if invitation.invited_by
@@ -388,7 +430,7 @@ async def preview_invitation(
 
 async def accept_invitation(
     session: AsyncSession, token: str
-) -> tuple[SupporterInvitation, PublicReader]:
+) -> tuple[SupporterInvitation, Reader]:
     """Link the invited address to the child, creating a supporter if needed.
 
     The emailed link proves the address, so no sign-in is needed. An address
@@ -397,7 +439,7 @@ async def accept_invitation(
     harmless.
     """
     invitation = await _open_invitation(session, token, for_update=True)
-    child = await session.get(PublicReader, invitation.reader_id)
+    child = await session.get(Reader, invitation.reader_id)
     if invitation.accepted_at is not None:
         return invitation, child
 

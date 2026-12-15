@@ -99,6 +99,7 @@ def test_parent_adds_edits_and_caps_children(client, parent):
         "name": "Maxi",
         "age": 6,
         "reading_ability": "SPOT",
+        "school_name": None,
     }
     # The rest of the API reads the level in its stored list form.
     detail = client.get(f"/v1/user/{max_id}", headers=headers)
