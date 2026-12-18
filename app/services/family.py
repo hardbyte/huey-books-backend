@@ -31,7 +31,10 @@ from app.models.supporter_invitation import SupporterInvitation
 from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User, UserAccountType
 from app.services.email_notification import EmailType, send_email_reliable
-from app.services.family_emails import render_supporter_invitation
+from app.services.family_emails import (
+    render_supporter_invitation,
+    render_supporter_joined,
+)
 from app.services.workspace_errors import (
     WorkspaceConflict,
     WorkspaceForbidden,
@@ -334,9 +337,6 @@ async def invite_supporter(
             "subject": rendered.subject,
             "html_content": rendered.html,
             "text_content": rendered.text,
-            # A reply such as "did you get this?" reaches the grown-up who
-            # sent it rather than the Huey Books inbox.
-            **({"reply_to": actor.email} if actor.email else {}),
         },
         email_type=EmailType.TRANSACTIONAL,
     )
@@ -475,6 +475,35 @@ async def accept_invitation(
 
     invitation.accepted_at = datetime.now(timezone.utc)
     invitation.accepted_by = user.id
+    await session.flush()
+
+    inviter = (
+        await session.get(User, invitation.invited_by)
+        if invitation.invited_by
+        else None
+    )
+    if inviter is not None and inviter.is_active and inviter.email:
+        settings = get_settings()
+        rendered = render_supporter_joined(
+            inviter_name=inviter.name,
+            supporter_name=invitation.name,
+            nickname=invitation.nickname,
+            child_name=child.first_name or child.name,
+            family_url=f"{settings.HUEY_BOOKS_APP_URL.rstrip('/')}/family/",
+        )
+        await send_email_reliable(
+            db=session,
+            email_data={
+                "from_email": settings.BROADCAST_FROM_EMAIL,
+                "from_name": "Huey Books",
+                "to_emails": [inviter.email],
+                "subject": rendered.subject,
+                "html_content": rendered.html,
+                "text_content": rendered.text,
+            },
+            email_type=EmailType.NOTIFICATION,
+            user_id=str(inviter.id),
+        )
     await session.commit()
     logger.info("Supporter invitation accepted", invitation_id=str(invitation.id))
     return invitation, child

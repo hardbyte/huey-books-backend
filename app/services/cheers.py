@@ -199,7 +199,6 @@ def alert_supporters(
                 "html_content": rendered.html,
                 "text_content": rendered.text,
                 "headers": email_preference_headers(prefs),
-                **({"reply_to": parent.email} if parent and parent.email else {}),
             },
             email_type=EmailType.NOTIFICATION,
             user_id=str(supporter.id),

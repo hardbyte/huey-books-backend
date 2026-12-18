@@ -148,8 +148,9 @@ def test_supporter_invitation_round_trip(
     [mail] = sent_emails
     assert mail["to_emails"] == [email]
     assert mail["subject"] == "Pat invited you to cheer on Ava's reading"
-    # Replies reach the grown-up who sent it, not the Huey Books inbox.
-    assert mail["reply_to"] == session.get(User, parent[0]).email
+    # Replies go to the Huey Books inbox, so the inviter's email stays private.
+    assert "reply_to" not in mail
+    assert "go to the Huey Books team" in mail["text_content"]
     assert "Nana" in mail["html_content"]
     token = _token_from(mail)
 
@@ -171,8 +172,14 @@ def test_supporter_invitation_round_trip(
 
     accepted = client.post("/v1/supporter-invitations/accept", json={"token": token})
     assert accepted.status_code == 200, accepted.text
+    [joined] = sent_emails[1:]
+    inviter_email = session.get(User, parent[0]).email
+    assert joined["to_emails"] == [inviter_email]
+    assert joined["subject"] == "Jo is now cheering on Ava's reading"
+    assert email not in joined["text_content"]
     again = client.post("/v1/supporter-invitations/accept", json={"token": token})
     assert again.status_code == 200
+    assert len(sent_emails) == 2, "accepting twice tells the inviter once"
 
     supporter = session.scalars(select(User).where(User.email == email)).one()
     assert supporter.type == UserAccountType.SUPPORTER

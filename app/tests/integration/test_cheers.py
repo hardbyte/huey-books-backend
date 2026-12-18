@@ -161,12 +161,12 @@ def _alert(session, reading_log, outbox, nana) -> dict:
 
 
 def test_supporter_is_alerted_at_most_once_a_day(
-    session, family, supporter, reading_log, outbox
+    session, supporter, reading_log, outbox
 ):
     nana, link = supporter
     mail = _alert(session, reading_log, outbox, nana)
     assert mail["subject"].startswith("Ava read ")
-    assert mail["reply_to"] == session.get(User, family[0]).email
+    assert "reply_to" not in mail
     assert "Nana" in mail["html_content"]
     assert mail["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     session.refresh(link)
