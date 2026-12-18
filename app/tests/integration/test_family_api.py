@@ -148,6 +148,8 @@ def test_supporter_invitation_round_trip(
     [mail] = sent_emails
     assert mail["to_emails"] == [email]
     assert mail["subject"] == "Pat invited you to cheer on Ava's reading"
+    # Replies reach the grown-up who sent it, not the Huey Books inbox.
+    assert mail["reply_to"] == session.get(User, parent[0]).email
     assert "Nana" in mail["html_content"]
     token = _token_from(mail)
 
@@ -183,6 +185,7 @@ def test_supporter_invitation_round_trip(
         {
             "supporter_id": str(supporter.id),
             "name": "Jo",
+            "email": email,
             "nickname": "Nana",
             "is_active": True,
             "allow_free_text": True,

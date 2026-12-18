@@ -109,7 +109,7 @@ def render_supporter_invitation(
     footer = (
         f"You got this because {inviter} entered your email address on Huey "
         f"Books. If you don't know {inviter}, ignore this email and we won't "
-        "contact you again."
+        f"contact you again. Replying to this email reaches {inviter}."
     )
     text = (
         f"Hi {supporter_name},\n\n"
@@ -122,7 +122,7 @@ def render_supporter_invitation(
         "can stop any time. This link works for 14 days.\n\n"
         f"You got this because {inviter_name} entered your email address on Huey "
         f"Books. If you don't know {inviter_name}, ignore this email and we won't "
-        "contact you again.\n"
+        f"contact you again. Replying to this email reaches {inviter_name}.\n"
     )
     return RenderedEmail(
         subject=subject,

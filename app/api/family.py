@@ -69,6 +69,8 @@ class SupporterInviteIn(BaseModel):
 class SupporterOut(BaseModel):
     supporter_id: UUID
     name: str
+    # The address the parent invited, so they can invite them as a grown-up.
+    email: Optional[str] = None
     nickname: str
     is_active: bool
     allow_free_text: bool
@@ -153,6 +155,7 @@ async def list_supporters(child_id: UUID, session: DBSessionDep, actor: Parent):
             SupporterOut(
                 supporter_id=link.supporter_id,
                 name=user.name,
+                email=user.email,
                 nickname=link.supporter_nickname,
                 is_active=link.is_active,
                 allow_free_text=link.allow_free_text,

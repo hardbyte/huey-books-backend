@@ -334,6 +334,9 @@ async def invite_supporter(
             "subject": rendered.subject,
             "html_content": rendered.html,
             "text_content": rendered.text,
+            # A reply such as "did you get this?" reaches the grown-up who
+            # sent it rather than the Huey Books inbox.
+            **({"reply_to": actor.email} if actor.email else {}),
         },
         email_type=EmailType.TRANSACTIONAL,
     )

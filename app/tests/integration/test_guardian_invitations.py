@@ -87,6 +87,7 @@ def test_a_grown_up_invites_another_who_accepts(
     [mail] = outbox
     assert mail["to_emails"] == [sam_email]
     assert mail["subject"] == "Pat invited you to help with Ava's reading"
+    assert mail["reply_to"] == _email_of(session, pat_id)
     token = _token(mail)
 
     listed = client.get(f"/v1/family/children/{ava_id}/guardians", headers=pat_headers)
@@ -376,3 +377,45 @@ def test_a_shared_child_is_in_the_profile_list(client, shared):
     (pat_id, _, ava_id), (sam_id, sam_headers, leo_id) = shared
     me = client.get("/v1/auth/me", headers=sam_headers).json()
     assert {c["id"] for c in me["user"]["children"]} == {str(ava_id), str(leo_id)}
+
+
+def test_a_supporter_who_becomes_a_grown_up_stops_being_a_supporter(
+    client, session, two_households, outbox
+):
+    """A parent first invited to cheer as "Mum" is made a grown-up instead."""
+    from app.models.supporter_reader_association import SupporterReaderAssociation
+
+    (pat_id, pat_headers, ava_id), _ = two_households
+    mum = Supporter(name="Sarah", email=f"{random_lower_string(8)}@example.com")
+    session.add(mum)
+    session.commit()
+    mum_id, mum_email = mum.id, mum.email
+    session.add(
+        SupporterReaderAssociation(
+            supporter_id=mum_id, reader_id=ava_id, supporter_nickname="Mum"
+        )
+    )
+    session.commit()
+    try:
+        listed = client.get(
+            f"/v1/family/children/{ava_id}/supporters", headers=pat_headers
+        ).json()
+        [supporter] = listed["supporters"]
+        assert supporter["email"] == mum_email
+
+        _invite(client, pat_headers, supporter["email"], [ava_id], name="Sarah")
+        accepted = client.post(
+            "/v1/guardian-invitations/accept",
+            headers=_headers(mum_id),
+            json={"token": _token(outbox[0])},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert _guardian_ids(session, ava_id) == {pat_id, mum_id}
+        listed = client.get(
+            f"/v1/family/children/{ava_id}/supporters", headers=pat_headers
+        ).json()
+        assert listed["supporters"] == []
+    finally:
+        session.rollback()
+        session.execute(delete(User).where(User.id == mum_id))
+        session.commit()
