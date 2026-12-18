@@ -109,7 +109,8 @@ def render_supporter_invitation(
     footer = (
         f"You got this because {inviter} entered your email address on Huey "
         f"Books. If you don't know {inviter}, ignore this email and we won't "
-        "contact you again."
+        f"contact you again. Replies to this email go to the Huey Books team, "
+        f"not to {inviter}."
     )
     text = (
         f"Hi {supporter_name},\n\n"
@@ -122,7 +123,54 @@ def render_supporter_invitation(
         "can stop any time. This link works for 14 days.\n\n"
         f"You got this because {inviter_name} entered your email address on Huey "
         f"Books. If you don't know {inviter_name}, ignore this email and we won't "
-        "contact you again.\n"
+        f"contact you again. Replies to this email go to the Huey Books team, "
+        f"not to {inviter_name}.\n"
+    )
+    return RenderedEmail(
+        subject=subject,
+        preheader=preheader,
+        html=_frame(preheader, body, footer),
+        text=text,
+    )
+
+
+def render_supporter_joined(
+    *,
+    inviter_name: str,
+    supporter_name: str,
+    nickname: str,
+    child_name: str,
+    family_url: str,
+) -> RenderedEmail:
+    """Tells the grown-up who invited a supporter that they said yes."""
+    inviter, supporter, nick, child = (
+        escape(inviter_name),
+        escape(supporter_name),
+        escape(nickname),
+        escape(child_name),
+    )
+    subject = f"{supporter_name} is now cheering on {child_name}'s reading"
+    preheader = f"{supporter_name} accepted your invitation on Huey Books."
+    body = (
+        '<h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;'
+        f'font-weight:800">{supporter} said yes</h1>'
+        f'<p style="margin:0 0 14px">Hi {inviter}, {supporter} accepted your '
+        f"invitation to cheer on {child}'s reading. They'll hear when {child} "
+        f"reads, and {child} will see their cheers as coming from <b>{nick}</b>."
+        "</p>"
+        f"{_button(family_url, 'Open your family page')}"
+        f'<p style="margin:6px 0 0;font-size:14px;color:{_MUTED}">You can change '
+        f"what {supporter} sees, or remove them, from your family page.</p>"
+    )
+    footer = "You got this because you invited someone to Huey Books."
+    text = (
+        f"Hi {inviter_name},\n\n"
+        f"{supporter_name} accepted your invitation to cheer on {child_name}'s "
+        f"reading. They'll hear when {child_name} reads, and {child_name} will "
+        f"see their cheers as coming from {nickname}.\n\n"
+        f"Open your family page: {family_url}\n\n"
+        f"You can change what {supporter_name} sees, or remove them, from your "
+        "family page.\n"
     )
     return RenderedEmail(
         subject=subject,

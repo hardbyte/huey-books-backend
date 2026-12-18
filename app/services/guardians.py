@@ -37,6 +37,8 @@ from app.models.reader import Reader
 from app.models.reader_guardian import ReaderGuardian
 from app.models.school import School
 from app.models.student import Student
+from app.models.supporter_invitation import SupporterInvitation
+from app.models.supporter_reader_association import SupporterReaderAssociation
 from app.models.user import User, UserAccountType
 from app.services.email_notification import EmailType, send_email_reliable
 from app.services.family import (
@@ -270,18 +272,21 @@ async def _create_invitation(
     return invitation, token
 
 
-async def _send_invitation(session: AsyncSession, email: str, rendered) -> None:
+async def _send_invitation(
+    session: AsyncSession, email: str, rendered, *, reply_to: str | None = None
+) -> None:
+    email_data = {
+        "from_email": get_settings().BROADCAST_FROM_EMAIL,
+        "from_name": "Huey Books",
+        "to_emails": [email],
+        "subject": rendered.subject,
+        "html_content": rendered.html,
+        "text_content": rendered.text,
+    }
+    if reply_to:
+        email_data["reply_to"] = reply_to
     await send_email_reliable(
-        db=session,
-        email_data={
-            "from_email": get_settings().BROADCAST_FROM_EMAIL,
-            "from_name": "Huey Books",
-            "to_emails": [email],
-            "subject": rendered.subject,
-            "html_content": rendered.html,
-            "text_content": rendered.text,
-        },
-        email_type=EmailType.TRANSACTIONAL,
+        db=session, email_data=email_data, email_type=EmailType.TRANSACTIONAL
     )
 
 
@@ -338,6 +343,8 @@ async def invite_guardian(
             child_names=[_child_name(c) for c in children],
             accept_url=_app_url(f"/family/join/?token={token}"),
         ),
+        # Grown-ups see each other's emails, so a reply can go straight back.
+        reply_to=actor.email,
     )
     await session.commit()
     await session.refresh(invitation)
@@ -662,6 +669,26 @@ async def accept_guardian_invitation(
                 reader_id=child.id, user_id=actor_id, added_by=invitation.invited_by
             )
         )
+
+    # A grown-up sees everything about the child, so they stop being one of its
+    # supporters, e.g. a parent first invited to cheer as "Mum".
+    child_ids = [c.id for c in children]
+    await session.execute(
+        delete(SupporterReaderAssociation).where(
+            SupporterReaderAssociation.supporter_id == actor_id,
+            SupporterReaderAssociation.reader_id.in_(child_ids),
+        )
+    )
+    await session.execute(
+        update(SupporterInvitation)
+        .where(
+            SupporterInvitation.reader_id.in_(child_ids),
+            func.lower(SupporterInvitation.email) == invitation.email,
+            SupporterInvitation.accepted_at.is_(None),
+            SupporterInvitation.revoked_at.is_(None),
+        )
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
 
     invitation.accepted_at = datetime.now(timezone.utc)
     invitation.accepted_by = actor_id
