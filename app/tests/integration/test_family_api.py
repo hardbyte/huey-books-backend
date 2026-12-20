@@ -151,7 +151,8 @@ def test_supporter_invitation_round_trip(
     # Replies go to the Huey Books inbox, so the inviter's email stays private.
     assert "reply_to" not in mail
     assert "go to the Huey Books team" in mail["text_content"]
-    assert "Nana" in mail["html_content"]
+    # What Ava calls them signs their cheers; it isn't a role offered by email.
+    assert "Nana" not in mail["html_content"]
     token = _token_from(mail)
 
     listed = client.get(

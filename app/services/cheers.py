@@ -173,7 +173,6 @@ def alert_supporters(
         rendered = render_reading_alert(
             supporter_name=supporter.name,
             child_name=child_name,
-            nickname=link.supporter_nickname,
             inviter_name=parent.name if parent else "Their family",
             book_title=book_title,
             cover_url=cover_url,

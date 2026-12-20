@@ -419,3 +419,30 @@ def test_a_supporter_who_becomes_a_grown_up_stops_being_a_supporter(
         session.rollback()
         session.execute(delete(User).where(User.id == mum_id))
         session.commit()
+
+
+def _invite_supporter(client, headers, child_id, email):
+    return client.post(
+        f"/v1/family/children/{child_id}/supporter-invitations",
+        headers=headers,
+        json={"name": "Sam", "email": email, "nickname": "Dad"},
+    )
+
+
+def test_a_grown_up_cannot_be_invited_as_a_supporter(client, session, shared):
+    (pat_id, pat_headers, ava_id), (sam_id, _, _) = shared
+    refused = _invite_supporter(
+        client, pat_headers, ava_id, _email_of(session, sam_id).upper()
+    )
+    assert refused.status_code == 409, refused.text
+    assert "already looks after" in refused.json()["detail"]
+
+
+def test_someone_invited_as_a_grown_up_cannot_be_invited_as_a_supporter(
+    client, session, two_households, outbox
+):
+    (_, pat_headers, ava_id), _ = two_households
+    email = f"{random_lower_string(8)}@example.com"
+    assert _invite(client, pat_headers, email, [ava_id]).status_code == 201
+    refused = _invite_supporter(client, pat_headers, ava_id, email)
+    assert refused.status_code == 409, refused.text
