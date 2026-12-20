@@ -23,6 +23,10 @@ from app.models.collection_item_activity import CollectionItemActivity
 from app.models.event import Event
 from app.models.public_reader import PublicReader
 from app.models.reader import Reader
+from app.models.guardian_invitation import (
+    GuardianInvitation,
+    guardian_invitation_readers,
+)
 from app.models.reader_guardian import ReaderGuardian
 from app.models.school import School
 from app.models.student import Student
@@ -257,6 +261,34 @@ async def list_supporters(
     return [tuple(row) for row in links], pending
 
 
+async def _looks_after(
+    session: AsyncSession, child_id: UUID, email: str, now: datetime
+) -> bool:
+    """Whether this address is a grown-up of the child, or invited to be one."""
+    grown_up = await session.scalar(
+        select(func.count())
+        .select_from(ReaderGuardian)
+        .join(User, User.id == ReaderGuardian.user_id)
+        .where(ReaderGuardian.reader_id == child_id, func.lower(User.email) == email)
+    )
+    invited = await session.scalar(
+        select(func.count())
+        .select_from(GuardianInvitation)
+        .join(
+            guardian_invitation_readers,
+            guardian_invitation_readers.c.invitation_id == GuardianInvitation.id,
+        )
+        .where(
+            guardian_invitation_readers.c.reader_id == child_id,
+            func.lower(GuardianInvitation.email) == email,
+            GuardianInvitation.accepted_at.is_(None),
+            GuardianInvitation.revoked_at.is_(None),
+            GuardianInvitation.expires_at > now,
+        )
+    )
+    return bool(grown_up or invited)
+
+
 async def invite_supporter(
     session: AsyncSession,
     actor: User,
@@ -277,6 +309,12 @@ async def invite_supporter(
     )
     email = email.strip().lower()
     now = datetime.now(timezone.utc)
+    child_name = child.first_name or child.name
+    if await _looks_after(session, child.id, email, now):
+        raise WorkspaceConflict(
+            f"{email} already looks after {child_name} as a grown-up, "
+            "so they don't need to be a supporter"
+        )
 
     await session.execute(
         update(SupporterInvitation)
@@ -324,7 +362,6 @@ async def invite_supporter(
     rendered = render_supporter_invitation(
         supporter_name=name,
         child_name=child.first_name or child.name,
-        nickname=nickname,
         inviter_name=actor.name,
         accept_url=accept_url,
     )
@@ -454,11 +491,16 @@ async def accept_invitation(
         session.add(user)
         await session.flush()
 
+    looks_after = await session.get(
+        ReaderGuardian, {"reader_id": child.id, "user_id": user.id}
+    )
     link = await session.get(
         SupporterReaderAssociation,
         {"supporter_id": user.id, "reader_id": child.id},
     )
-    if link is None:
+    # Someone who became a grown-up after this was sent already sees and
+    # cheers the child's reading, so they are not added as a supporter too.
+    if looks_after is None and link is None:
         session.add(
             SupporterReaderAssociation(
                 supporter_id=user.id,
@@ -469,7 +511,7 @@ async def accept_invitation(
                 is_active=True,
             )
         )
-    else:
+    elif looks_after is None:
         link.supporter_nickname = invitation.nickname
         link.is_active = True
 
@@ -482,7 +524,12 @@ async def accept_invitation(
         if invitation.invited_by
         else None
     )
-    if inviter is not None and inviter.is_active and inviter.email:
+    if (
+        looks_after is None
+        and inviter is not None
+        and inviter.is_active
+        and inviter.email
+    ):
         settings = get_settings()
         rendered = render_supporter_joined(
             inviter_name=inviter.name,

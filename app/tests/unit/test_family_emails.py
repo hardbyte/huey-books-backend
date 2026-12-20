@@ -11,7 +11,6 @@ def _render(**overrides):
     values = {
         "supporter_name": "Jo",
         "child_name": "Ava",
-        "nickname": "Nana",
         "inviter_name": "Pat",
         "accept_url": "https://hueybooks.com/cheer/accept/?token=abc",
     }
@@ -24,7 +23,8 @@ def test_invitation_says_who_and_what_up_front():
     assert email.preheader.startswith("We'll tell you when Ava reads")
     assert "Ava would love you to cheer on their reading" in email.html
     assert 'href="https://hueybooks.com/cheer/accept/?token=abc"' in email.html
-    assert "<b>Nana</b>" in email.html
+    # The nickname is only how cheers are signed, never a role offered here.
+    assert "As a supporter you get reading updates" in email.html
 
 
 def test_invitation_has_a_plain_text_twin_with_the_link():
@@ -44,7 +44,6 @@ def _alert(**overrides):
     values = {
         "supporter_name": "Jo",
         "child_name": "Ava",
-        "nickname": "Nana",
         "inviter_name": "Pat",
         "book_title": "The Twits",
         "cover_url": None,

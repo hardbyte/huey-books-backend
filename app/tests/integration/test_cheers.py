@@ -167,7 +167,7 @@ def test_supporter_is_alerted_at_most_once_a_day(
     mail = _alert(session, reading_log, outbox, nana)
     assert mail["subject"].startswith("Ava read ")
     assert "reply_to" not in mail
-    assert "Nana" in mail["html_content"]
+    assert "one of Ava's supporters" in mail["text_content"]
     assert mail["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     session.refresh(link)
     assert link.last_alerted_at is not None

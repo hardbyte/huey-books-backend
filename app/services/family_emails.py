@@ -75,15 +75,13 @@ def render_supporter_invitation(
     *,
     supporter_name: str,
     child_name: str,
-    nickname: str,
     inviter_name: str,
     accept_url: str,
 ) -> RenderedEmail:
     """Asks someone a parent named to cheer on their child's reading."""
-    supporter, child, nick, inviter = (
+    supporter, child, inviter = (
         escape(supporter_name),
         escape(child_name),
-        escape(nickname),
         escape(inviter_name),
     )
     subject = f"{inviter_name} invited you to cheer on {child_name}'s reading"
@@ -99,8 +97,9 @@ def render_supporter_invitation(
         "they open Huey.</p>"
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         'style="background:#FFF6CC;border-radius:12px"><tr><td style="padding:12px '
-        f'16px;{_FONT}font-size:15px">{child} will see your cheers as coming from '
-        f"<b>{nick}</b>.</td></tr></table>"
+        f'16px;{_FONT}font-size:15px">As a supporter you get reading updates '
+        "and can send cheers. You won't see anything else about "
+        f"{child}.</td></tr></table>"
         f"{_button(accept_url, f'Yes, I will cheer {child_name} on')}"
         f'<p style="margin:6px 0 0;font-size:14px;color:{_MUTED}">You won\'t need '
         "a password. We'll email you at most once a day, and you can stop any "
@@ -116,8 +115,9 @@ def render_supporter_invitation(
         f"Hi {supporter_name},\n\n"
         f"{inviter_name} has set up Huey Books for {child_name}, and asked us to "
         f"tell you whenever {child_name} reads. You can send an emoji or a short "
-        f"note, and they'll see it next time they open Huey. {child_name} will "
-        f"see your cheers as coming from {nickname}.\n\n"
+        f"note, and they'll see it next time they open Huey. As a supporter you "
+        f"get reading updates and can send cheers. You won't see anything else "
+        f"about {child_name}.\n\n"
         f"Yes, I will cheer {child_name} on: {accept_url}\n\n"
         "You won't need a password. We'll email you at most once a day, and you "
         "can stop any time. This link works for 14 days.\n\n"
@@ -360,7 +360,6 @@ def render_reading_alert(
     *,
     supporter_name: str,
     child_name: str,
-    nickname: str,
     inviter_name: str,
     book_title: str,
     cover_url: str | None,
@@ -421,9 +420,9 @@ def render_reading_alert(
         f'style="color:#5D2FC1;font-weight:700">Or write {child} a note</a></p>'
     )
     footer = (
-        f"You're getting this because {escape(inviter_name)} added you as "
-        f"{child}'s {escape(nickname)} on Huey Books. We send at most one of "
-        "these a day.<br>"
+        f"You're getting this because {escape(inviter_name)} added you as one "
+        f"of {child}'s supporters on Huey Books. We send at most one of these "
+        "a day.<br>"
         + _footer_links(
             [
                 ("Pause these emails", pause_url),
@@ -435,8 +434,9 @@ def render_reading_alert(
         f"Hi {supporter_name},\n\n"
         f"{child_name} {did} {book_title} today{said} {emoji}\n\n"
         f"Send {child_name} a cheer: {note_url}\n\n"
-        f"You're getting this because {inviter_name} added you as {child_name}'s "
-        f"{nickname} on Huey Books. We send at most one of these a day.\n"
+        f"You're getting this because {inviter_name} added you as one of "
+        f"{child_name}'s supporters on Huey Books. We send at most one of these "
+        "a day.\n"
         f"Pause these emails: {pause_url}\n"
         f"Stop cheering for {child_name}: {leave_url}\n"
     )
