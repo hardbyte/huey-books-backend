@@ -59,6 +59,7 @@ from .product import Product
 from .public_reader import PublicReader
 from .reader import Reader
 from .reading_ability import ReadingAbility
+from .reading_passport import ReadingPassport, ReadingPassportStamp
 from .review import Review, ReviewableType
 from .school import School, SchoolState
 from .school_admin import SchoolAdmin

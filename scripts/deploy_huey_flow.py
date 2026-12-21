@@ -185,7 +185,7 @@ def deploy_flow(
         "version": config.get("version", "1.0.0"),
         "entry_node_id": config.get("entry_node_id"),
         "flow_data": flow_data,
-        "info": {"seed_key": config.get("seed_key")},
+        "info": {**config.get("info", {}), "seed_key": config.get("seed_key")},
         "visibility": (config.get("visibility") or "wriveted").upper(),
         "is_published": True,
         "is_active": True,
@@ -369,6 +369,11 @@ def main():
     parser.add_argument("--skip-questions", action="store_true", help="Skip CMS question seeding")
     parser.add_argument("--skip-subflows", action="store_true", help="Skip sub-flow deployment (use existing sub-flows)")
     parser.add_argument("--flow-only", action="store_true", help="Only deploy the flow (skip theme, sub-flows, and questions)")
+    parser.add_argument(
+        "--standalone",
+        metavar="FIXTURE",
+        help="Deploy only this flow fixture (e.g. year7-reading-passport-flow.json) with the existing Huey theme",
+    )
     args = parser.parse_args()
 
     base_url = args.api.rstrip("/")
@@ -397,6 +402,16 @@ def main():
     except httpx.ConnectError:
         print(f"Error: Cannot connect to {base_url}")
         sys.exit(1)
+
+    if args.standalone:
+        theme = find_existing_theme(client)
+        if theme is None:
+            print("Error: Huey theme not found. Deploy the Huey Bookbot first.")
+            sys.exit(1)
+        config = json.loads((FIXTURES_DIR / args.standalone).read_text())
+        deploy_flow(client, config, theme["id"], args.dry_run)
+        client.close()
+        return
 
     # [1/4] Theme
     theme_id = None

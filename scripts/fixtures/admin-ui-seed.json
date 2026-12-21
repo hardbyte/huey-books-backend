@@ -253,6 +253,486 @@
         ],
         "reading_abilities": ["TREEHOUSE", "CHARLIE_CHOCOLATE"]
       }
+    },
+    {
+      "seed_key": "passport-1",
+      "title": "The Clockwork Lighthouse",
+      "isbn": "9780000000100",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Clockwork+Lighthouse",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Clockwork Lighthouse is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-2",
+      "title": "Salt and Starlight",
+      "isbn": "9780000000101",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Salt+and+Starlight",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Salt and Starlight is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-3",
+      "title": "The Last Locker on the Left",
+      "isbn": "9780000000102",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Last+Locker+on+the+Left",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Last Locker on the Left is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-4",
+      "title": "Mudlarks",
+      "isbn": "9780000000103",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Mudlarks",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Mudlarks is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-5",
+      "title": "A Map of Quiet Places",
+      "isbn": "9780000000104",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=A+Map+of+Quiet+Places",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "A Map of Quiet Places is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-6",
+      "title": "Badger's Heist",
+      "isbn": "9780000000105",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Badgers+Heist",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Badger's Heist is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-7",
+      "title": "The Tuesday Dragon",
+      "isbn": "9780000000106",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Tuesday+Dragon",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Tuesday Dragon is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-8",
+      "title": "Bones of the Harbour",
+      "isbn": "9780000000107",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Bones+of+the+Harbour",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Bones of the Harbour is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-9",
+      "title": "Wildfire Summer",
+      "isbn": "9780000000108",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Wildfire+Summer",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Wildfire Summer is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-10",
+      "title": "Two Truths and a Goat",
+      "isbn": "9780000000109",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Two+Truths+and+a+Goat",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Two Truths and a Goat is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-11",
+      "title": "The Paper Astronaut",
+      "isbn": "9780000000110",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Paper+Astronaut",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Paper Astronaut is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-12",
+      "title": "Night Bus to Nowhere",
+      "isbn": "9780000000111",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Night+Bus+to+Nowhere",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Night Bus to Nowhere is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-13",
+      "title": "The Unsinkable Ada Finch",
+      "isbn": "9780000000112",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Unsinkable+Ada+Finch",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Unsinkable Ada Finch is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-14",
+      "title": "Storm Glass",
+      "isbn": "9780000000113",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Storm+Glass",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Storm Glass is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-15",
+      "title": "My Brother the Bin Chicken",
+      "isbn": "9780000000114",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=My+Brother+the+Bin+Chicken",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "My Brother the Bin Chicken is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-16",
+      "title": "The Hollow Orchard",
+      "isbn": "9780000000115",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Hollow+Orchard",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Hollow Orchard is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-17",
+      "title": "Kite Season",
+      "isbn": "9780000000116",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Kite+Season",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Kite Season is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-18",
+      "title": "Secrets of Platform Six",
+      "isbn": "9780000000117",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Secrets+of+Platform+Six",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Secrets of Platform Six is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-19",
+      "title": "The Accidental Goalkeeper",
+      "isbn": "9780000000118",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Accidental+Goalkeeper",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Accidental Goalkeeper is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-20",
+      "title": "Under a Copper Moon",
+      "isbn": "9780000000119",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Under+a+Copper+Moon",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Under a Copper Moon is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-21",
+      "title": "The Girl Who Drew Doors",
+      "isbn": "9780000000120",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Girl+Who+Drew+Doors",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Girl Who Drew Doors is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue01_dark_suspense",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-22",
+      "title": "Ferris and the Ferals",
+      "isbn": "9780000000121",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=Ferris+and+the+Ferals",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "Ferris and the Ferals is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue10_inspiring",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-23",
+      "title": "A Pocketful of Thunder",
+      "isbn": "9780000000122",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=A+Pocketful+of+Thunder",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "A Pocketful of Thunder is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue05_funny_comic",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
+    },
+    {
+      "seed_key": "passport-24",
+      "title": "The Long Way to School",
+      "isbn": "9780000000123",
+      "cover_url": "https://placehold.co/400x600/d7e3fc/333?text=The+Long+Way+to+School",
+      "labelset": {
+        "min_age": 10,
+        "max_age": 13,
+        "huey_summary": "The Long Way to School is a synthetic book for testing the Year 7 Reading Passport.",
+        "hues": [
+          {
+            "key": "hue11_realistic_hope",
+            "ordinal": "primary"
+          }
+        ],
+        "reading_abilities": [
+          "CHARLIE_CHOCOLATE"
+        ]
+      }
     }
   ],
   "collections": [
@@ -292,6 +772,111 @@
         {"isbn": "9780000000008", "order": 8},
         {"isbn": "9780000000009", "order": 9},
         {"isbn": "9780000000010", "order": 10}
+      ]
+    },
+    {
+      "seed_key": "year7-booklist",
+      "name": "Starting Year 7",
+      "type": "Huey",
+      "sharing": "private",
+      "slug": "starting-year-7",
+      "items": [
+        {
+          "isbn": "9780000000100",
+          "order": 1
+        },
+        {
+          "isbn": "9780000000101",
+          "order": 2
+        },
+        {
+          "isbn": "9780000000102",
+          "order": 3
+        },
+        {
+          "isbn": "9780000000103",
+          "order": 4
+        },
+        {
+          "isbn": "9780000000104",
+          "order": 5
+        },
+        {
+          "isbn": "9780000000105",
+          "order": 6
+        },
+        {
+          "isbn": "9780000000106",
+          "order": 7
+        },
+        {
+          "isbn": "9780000000107",
+          "order": 8
+        },
+        {
+          "isbn": "9780000000108",
+          "order": 9
+        },
+        {
+          "isbn": "9780000000109",
+          "order": 10
+        },
+        {
+          "isbn": "9780000000110",
+          "order": 11
+        },
+        {
+          "isbn": "9780000000111",
+          "order": 12
+        },
+        {
+          "isbn": "9780000000112",
+          "order": 13
+        },
+        {
+          "isbn": "9780000000113",
+          "order": 14
+        },
+        {
+          "isbn": "9780000000114",
+          "order": 15
+        },
+        {
+          "isbn": "9780000000115",
+          "order": 16
+        },
+        {
+          "isbn": "9780000000116",
+          "order": 17
+        },
+        {
+          "isbn": "9780000000117",
+          "order": 18
+        },
+        {
+          "isbn": "9780000000118",
+          "order": 19
+        },
+        {
+          "isbn": "9780000000119",
+          "order": 20
+        },
+        {
+          "isbn": "9780000000120",
+          "order": 21
+        },
+        {
+          "isbn": "9780000000121",
+          "order": 22
+        },
+        {
+          "isbn": "9780000000122",
+          "order": 23
+        },
+        {
+          "isbn": "9780000000123",
+          "order": 24
+        }
       ]
     }
   ],
@@ -550,6 +1135,10 @@
       "flow_file": "huey-bookbot-flow.json",
       "theme_seed_key": "huey-bookbot-theme"
     },
-    {"flow_file": "family-onboarding-flow.json"}
+    {"flow_file": "family-onboarding-flow.json"},
+    {
+      "flow_file": "year7-reading-passport-flow.json",
+      "theme_seed_key": "huey-bookbot-theme"
+    }
   ]
 }

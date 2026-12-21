@@ -26,6 +26,7 @@ class MockSession:
     def __init__(self, state=None):
         self.id = uuid.uuid4()
         self.user_id = uuid.uuid4()
+        self.school_id = None
         self.flow_id = uuid.uuid4()
         self.session_token = "test_token"
         self.current_node_id = "test_node"
