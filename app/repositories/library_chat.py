@@ -27,6 +27,18 @@ async def default_flow_id(session: AsyncSession) -> UUID | None:
     )
 
 
+async def library_link_flow_id(session: AsyncSession, flow_id: UUID) -> UUID | None:
+    """The flow, if staff have marked it as one a library's link may open."""
+    return await session.scalar(
+        select(FlowDefinition.id).where(
+            FlowDefinition.id == flow_id,
+            FlowDefinition.info["library_link"].astext == "true",
+            FlowDefinition.is_active.is_(True),
+            FlowDefinition.is_published.is_(True),
+        )
+    )
+
+
 def save_settings(
     session: AsyncSession,
     library_uuid: UUID,

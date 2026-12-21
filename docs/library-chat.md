@@ -36,7 +36,9 @@ their starting policy.
 
 For library-targeted starts, the server selects the applicable campaign flow or
 published `huey-bookbot` flow. A caller cannot choose an unrelated root flow with
-the same library link. Global staff-owned flow authoring remains separate from
+the same library link, unless staff have marked that flow with
+`info.library_link: true`, as the [Reading Passport](reading-passport.md) is.
+Global staff-owned flow authoring remains separate from
 library-manager settings; these controls do not authorize arbitrary CMS edits.
 
 ### A library's own booklist

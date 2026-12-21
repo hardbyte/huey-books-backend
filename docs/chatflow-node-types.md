@@ -136,6 +136,7 @@ Collects user input and stores it in session state.
 | `variable` | string | **Yes** | - | Variable name to store response in `state.temp` |
 | `input_type` | string | No | `"text"` | Input type: `text`, `choice`, `multiple_choice`, `number`, `email`, `phone`, `url`, `date`, `slider`, `image_choice`, `carousel` |
 | `options` | array | No | `[]` | Options for choice-based inputs |
+| `options_source` | string | No | - | State variable holding a list of options. Any `options` are added after them |
 | `validation` | object | No | `{}` | Validation rules |
 
 ### Input Types

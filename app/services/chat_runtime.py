@@ -230,6 +230,30 @@ class MessageNodeProcessor(NodeProcessor):
                 }
             return None
 
+        if message_type == "reading_passport":
+            passport = self.runtime.substitute_object(
+                f"{{{{{msg_config.get('source', '')}}}}}", session_state
+            )
+            if not isinstance(passport, dict):
+                return None
+            return {
+                "type": "reading_passport",
+                "content": {
+                    "passport": {
+                        key: passport.get(key)
+                        for key in (
+                            "code",
+                            "title",
+                            "read_count",
+                            "total",
+                            "next_milestone",
+                            "milestone",
+                            "read",
+                        )
+                    }
+                },
+            }
+
         raw_content = None
         if "content" in msg_config:
             raw_content = msg_config.get("content")
@@ -419,6 +443,13 @@ class QuestionNodeProcessor(NodeProcessor):
 
         # Resolve options: from CMS content or inline node content
         options = node_content.get("options", [])
+        options_source = node_content.get("options_source")
+        if options_source:
+            resolved = self.runtime.substitute_object(
+                f"{{{{{options_source}}}}}", session_state
+            )
+            if isinstance(resolved, list):
+                options = resolved + list(options or [])
         if fetched_content and not options:
             cms_content_data = fetched_content.content or {}
             options = cms_content_data.get("answers", []) or cms_content_data.get(

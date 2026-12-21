@@ -399,7 +399,7 @@ def _ensure_collection(
 def _ensure_booklist(
     session,
     config: dict,
-    school: School,
+    school: Optional[School],
     editions_by_isbn: dict[str, Edition],
 ) -> BookList:
     seed_key = config.get("seed_key")
@@ -410,7 +410,10 @@ def _ensure_booklist(
         booklist = (
             session.query(BookList)
             .filter(
-                and_(BookList.name == config["name"], BookList.school_id == school.id)
+                and_(
+                    BookList.name == config["name"],
+                    BookList.school_id == (school.id if school else None),
+                )
             )
             .one_or_none()
         )
@@ -419,6 +422,7 @@ def _ensure_booklist(
             name=config["name"],
             type=ListType(config.get("type", "school")),
             sharing=ListSharingType(config.get("sharing", "public")),
+            slug=config.get("slug"),
             school=school,
             info=_info_with_seed(config.get("info"), seed_key),
         )
@@ -840,7 +844,7 @@ def main() -> None:
 
         for booklist_cfg in config.get("booklists", []):
             booklist_school = schools.get(booklist_cfg.get("school_seed_key"))
-            if not booklist_school:
+            if not booklist_school and booklist_cfg.get("type") != "Huey":
                 raise ValueError("Booklist missing school_seed_key")
             _ensure_booklist(session, booklist_cfg, booklist_school, editions_by_isbn)
 

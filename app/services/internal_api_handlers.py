@@ -177,6 +177,97 @@ async def handle_family_onboarding(
     return {"children_created": children_created, "message": message}
 
 
+@internal_handler("/v1/reading-passport/open")
+async def handle_open_reading_passport(
+    db: AsyncSession,
+    body: Dict[str, Any],
+    query_params: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from app.services import reading_passport
+
+    return {
+        "passport": await reading_passport.open_passport(
+            db, booklist_slug=body["booklist_slug"], code=body.get("code")
+        )
+    }
+
+
+@internal_handler("/v1/reading-passport/create")
+async def handle_create_reading_passport(
+    db: AsyncSession,
+    body: Dict[str, Any],
+    query_params: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from app.services import reading_passport
+
+    return {
+        "passport": await reading_passport.create_passport(
+            db,
+            booklist_slug=body["booklist_slug"],
+            school_id=(context or {}).get("session_school_id"),
+        )
+    }
+
+
+@internal_handler("/v1/reading-passport/stamp")
+async def handle_stamp_reading_passport(
+    db: AsyncSession,
+    body: Dict[str, Any],
+    query_params: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from app.services import reading_passport
+
+    return {
+        "passport": await reading_passport.stamp_books(
+            db,
+            booklist_slug=body["booklist_slug"],
+            code=body.get("code"),
+            work_ids=body.get("work_ids"),
+        )
+    }
+
+
+@internal_handler("/v1/reading-passport/unstamp")
+async def handle_unstamp_reading_passport(
+    db: AsyncSession,
+    body: Dict[str, Any],
+    query_params: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from app.services import reading_passport
+
+    return {
+        "passport": await reading_passport.unstamp_books(
+            db,
+            booklist_slug=body["booklist_slug"],
+            code=body.get("code"),
+            work_ids=body.get("work_ids"),
+        )
+    }
+
+
+@internal_handler("/v1/reading-passport/suggest")
+async def handle_suggest_from_reading_passport(
+    db: AsyncSession,
+    body: Dict[str, Any],
+    query_params: Dict[str, Any],
+    context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from app.services import reading_passport
+
+    return {
+        "suggestion": await reading_passport.suggest_books(
+            db,
+            booklist_slug=body["booklist_slug"],
+            code=body.get("code"),
+            liked_work_id=body.get("liked_work_id"),
+        )
+    }
+
+
 def _join_names(names: list[str]) -> str:
     if len(names) <= 1:
         return "".join(names)
