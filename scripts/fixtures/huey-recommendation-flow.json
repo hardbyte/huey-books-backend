@@ -202,6 +202,7 @@
                 "wriveted_identifier": "{{context.school_wriveted_id}}",
                 "age": "{{user.age_number}}",
                 "reading_abilities": "{{user.reading_ability_keys}}",
+                "recommendable_only": true,
                 "fallback": true
               },
               "response_mapping": {
