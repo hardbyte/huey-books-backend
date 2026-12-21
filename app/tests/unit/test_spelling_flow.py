@@ -21,6 +21,7 @@ FLOW = json.loads(
 def spelling(harness):
     runtime, session, make_node, repo = harness
     session.user_id = None
+    session.school_id = None
     nodes = {
         n["id"]: make_node(n["id"], NodeType(n["type"]), n["content"])
         for n in FLOW["nodes"]

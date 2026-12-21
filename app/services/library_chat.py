@@ -154,7 +154,9 @@ async def resolve_start(
             },
         }
     initial_state = pinned_context(initial_state, snapshot)
-    effective_flow_id = None if policy is not None else flow_id
+    effective_flow_id = flow_id
+    if policy is not None and flow_id is not None:
+        effective_flow_id = await repository.library_link_flow_id(session, flow_id)
     campaign = None
     if effective_flow_id is None:
         campaign = await resolve_campaign_for_start(session, library or school)

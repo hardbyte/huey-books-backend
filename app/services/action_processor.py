@@ -189,6 +189,8 @@ class ActionNodeProcessor(NodeProcessor):
         context["library_chat"] = (session.info or {}).get("library_chat")
         if session.user_id:
             context["session_user_id"] = str(session.user_id)
+        if session.school_id:
+            context["session_school_id"] = session.school_id
 
         for i, action in enumerate(actions):
             action_type = action.get("type")

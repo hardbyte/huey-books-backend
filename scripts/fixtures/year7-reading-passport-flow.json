@@ -1,0 +1,1135 @@
+{
+  "seed_key": "year7-reading-passport",
+  "name": "Year 7 Reading Passport",
+  "description": "Readers tick off the Starting Year 7 booklist, celebrate at 5, 10 and 20 books, and get suggestions from the rest of the list. Progress is kept behind a passport code.",
+  "version": "1.0.0",
+  "entry_node_id": "open_from_link",
+  "visibility": "wriveted",
+  "info": {
+    "library_link": true
+  },
+  "flow_data": {
+    "nodes": [
+      {
+        "id": "open_from_link",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/open",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{context.passport_code}}"
+                },
+                "response_mapping": {
+                  "passport": "temp.passport"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 300
+        }
+      },
+      {
+        "id": "route_opened",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.status == 'open'",
+              "then": "$0"
+            },
+            {
+              "if": "temp.passport.status == 'not_found'",
+              "then": "$1"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 250,
+          "y": 300
+        }
+      },
+      {
+        "id": "welcome_back",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Welcome back! 🎉 Here's your Reading Passport."
+            },
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            }
+          ]
+        },
+        "position": {
+          "x": 500,
+          "y": 100
+        }
+      },
+      {
+        "id": "welcome",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Hi, I'm Huey! 👋 This is your Year 7 Reading Passport."
+            },
+            {
+              "type": "text",
+              "text": "Tick off the books you read, and I'll stamp your passport when you reach 5, 10 and 20."
+            }
+          ]
+        },
+        "position": {
+          "x": 500,
+          "y": 300
+        }
+      },
+      {
+        "id": "code_not_found",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Hmm, I can't find a passport with that code. A code looks like brave-otter-4827."
+            }
+          ]
+        },
+        "position": {
+          "x": 500,
+          "y": 500
+        }
+      },
+      {
+        "id": "ask_start",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "Do you already have a passport?"
+          },
+          "input_type": "choice",
+          "options": [
+            {
+              "label": "Start a new passport 🛂",
+              "value": "new"
+            },
+            {
+              "label": "I have a code 🔑",
+              "value": "code"
+            }
+          ],
+          "variable": "temp.start"
+        },
+        "position": {
+          "x": 750,
+          "y": 400
+        }
+      },
+      {
+        "id": "ask_code",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "Type your passport code. It looks like brave-otter-4827."
+          },
+          "input_type": "text",
+          "variable": "temp.typed_code"
+        },
+        "position": {
+          "x": 1000,
+          "y": 550
+        }
+      },
+      {
+        "id": "open_with_code",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/open",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{temp.typed_code}}"
+                },
+                "response_mapping": {
+                  "passport": "temp.passport"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 1250,
+          "y": 550
+        }
+      },
+      {
+        "id": "create_passport",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/create",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7"
+                },
+                "response_mapping": {
+                  "passport": "temp.passport"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 1000,
+          "y": 350
+        }
+      },
+      {
+        "id": "new_passport",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Here's your new passport! ✨"
+            },
+            {
+              "type": "text",
+              "text": "Write down your code: {{temp.passport.code}}. You'll need it to open your passport next time. Don't share it, because anyone with the code can change your passport."
+            },
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            }
+          ]
+        },
+        "position": {
+          "x": 1250,
+          "y": 350
+        }
+      },
+      {
+        "id": "menu",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "What would you like to do?"
+          },
+          "input_type": "choice",
+          "options": [
+            {
+              "label": "Tick off books ✅",
+              "value": "tick"
+            },
+            {
+              "label": "Find my next book 🔎",
+              "value": "suggest"
+            },
+            {
+              "label": "Undo a tick ↩️",
+              "value": "undo"
+            },
+            {
+              "label": "I'm done for today 👋",
+              "value": "done"
+            }
+          ],
+          "variable": "temp.menu"
+        },
+        "position": {
+          "x": 1500,
+          "y": 300
+        }
+      },
+      {
+        "id": "route_menu",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.menu.value == 'undo'",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 1750,
+          "y": 500
+        }
+      },
+      {
+        "id": "check_unread",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.remaining > 0",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 1750,
+          "y": 100
+        }
+      },
+      {
+        "id": "all_read",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "You've read every single book on the list. That's incredible! 🏆"
+            }
+          ]
+        },
+        "position": {
+          "x": 2000,
+          "y": 0
+        }
+      },
+      {
+        "id": "ask_read",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "Which books have you read? Tick all of them."
+          },
+          "input_type": "multiple_choice",
+          "options_source": "temp.passport.unread",
+          "variable": "temp.ticked"
+        },
+        "position": {
+          "x": 2000,
+          "y": 100
+        }
+      },
+      {
+        "id": "stamp_books",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/stamp",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{temp.passport.code}}",
+                  "work_ids": "{{temp.ticked}}"
+                },
+                "response_mapping": {
+                  "passport": "temp.passport"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 2250,
+          "y": 100
+        }
+      },
+      {
+        "id": "route_milestone",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.milestone == 20",
+              "then": "$0"
+            },
+            {
+              "if": "temp.passport.milestone == 10",
+              "then": "$1"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 2500,
+          "y": 100
+        }
+      },
+      {
+        "id": "route_five",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.milestone == 5",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 2750,
+          "y": 200
+        }
+      },
+      {
+        "id": "celebrate_five",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            },
+            {
+              "type": "text",
+              "text": "FIVE books! 🎉 That's your first big stamp. Your passport is officially on the move!"
+            }
+          ]
+        },
+        "position": {
+          "x": 3000,
+          "y": 0
+        }
+      },
+      {
+        "id": "celebrate_ten",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            },
+            {
+              "type": "text",
+              "text": "TEN books! 🎊 Double digits! You're a seriously well-travelled reader."
+            }
+          ]
+        },
+        "position": {
+          "x": 3000,
+          "y": 100
+        }
+      },
+      {
+        "id": "celebrate_twenty",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            },
+            {
+              "type": "text",
+              "text": "TWENTY books! 🏆🎆 You're a reading legend. Go and show someone your passport!"
+            }
+          ]
+        },
+        "position": {
+          "x": 3000,
+          "y": 200
+        }
+      },
+      {
+        "id": "stamped",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Stamped! 📚"
+            },
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            }
+          ]
+        },
+        "position": {
+          "x": 3000,
+          "y": 300
+        }
+      },
+      {
+        "id": "check_just_read",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.just_read_count > 0 && temp.passport.remaining > 0",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 3250,
+          "y": 150
+        }
+      },
+      {
+        "id": "ask_liked",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "Did you love any of those? Pick your favourite and I'll find something like it."
+          },
+          "input_type": "choice",
+          "options": [
+            {
+              "label": "Not this time",
+              "value": "none"
+            }
+          ],
+          "variable": "temp.liked",
+          "options_source": "temp.passport.just_read"
+        },
+        "position": {
+          "x": 3500,
+          "y": 150
+        }
+      },
+      {
+        "id": "route_liked",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.liked.value == 'none'",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 3750,
+          "y": 150
+        }
+      },
+      {
+        "id": "suggest_like",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/suggest",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{temp.passport.code}}",
+                  "liked_work_id": "{{temp.liked.value}}"
+                },
+                "response_mapping": {
+                  "suggestion": "temp.suggestion"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 4000,
+          "y": 150
+        }
+      },
+      {
+        "id": "suggest_next",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/suggest",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{temp.passport.code}}"
+                },
+                "response_mapping": {
+                  "suggestion": "temp.suggestion"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 4000,
+          "y": 350
+        }
+      },
+      {
+        "id": "route_suggestion",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.suggestion.reason == 'liked'",
+              "then": "$0"
+            },
+            {
+              "if": "temp.suggestion.reason == 'history'",
+              "then": "$1"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 4250,
+          "y": 250
+        }
+      },
+      {
+        "id": "route_other_suggestion",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.suggestion.reason == 'next'",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 4500,
+          "y": 400
+        }
+      },
+      {
+        "id": "show_liked",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "If you liked {{temp.suggestion.liked_title}}, try one of these:"
+            },
+            {
+              "type": "book_list",
+              "source": "temp.suggestion.books"
+            }
+          ]
+        },
+        "position": {
+          "x": 4500,
+          "y": 100
+        }
+      },
+      {
+        "id": "show_history",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Going by the books you've read so far, try one of these:"
+            },
+            {
+              "type": "book_list",
+              "source": "temp.suggestion.books"
+            }
+          ]
+        },
+        "position": {
+          "x": 4500,
+          "y": 200
+        }
+      },
+      {
+        "id": "show_next",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Here are some good ones from the list to try next:"
+            },
+            {
+              "type": "book_list",
+              "source": "temp.suggestion.books"
+            }
+          ]
+        },
+        "position": {
+          "x": 4750,
+          "y": 300
+        }
+      },
+      {
+        "id": "no_suggestions",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "I've run out of suggestions from this list. Ask your librarian what they'd pick for you!"
+            }
+          ]
+        },
+        "position": {
+          "x": 4750,
+          "y": 500
+        }
+      },
+      {
+        "id": "check_read",
+        "type": "condition",
+        "content": {
+          "conditions": [
+            {
+              "if": "temp.passport.read_count > 0",
+              "then": "$0"
+            }
+          ],
+          "default_path": "default"
+        },
+        "position": {
+          "x": 2000,
+          "y": 500
+        }
+      },
+      {
+        "id": "nothing_to_undo",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "You haven't ticked any books yet, so there's nothing to undo."
+            }
+          ]
+        },
+        "position": {
+          "x": 2250,
+          "y": 600
+        }
+      },
+      {
+        "id": "ask_undo",
+        "type": "question",
+        "content": {
+          "question": {
+            "text": "Which ticks should I take off?"
+          },
+          "input_type": "multiple_choice",
+          "options_source": "temp.passport.read",
+          "variable": "temp.unticked"
+        },
+        "position": {
+          "x": 2250,
+          "y": 500
+        }
+      },
+      {
+        "id": "unstamp_books",
+        "type": "action",
+        "content": {
+          "actions": [
+            {
+              "type": "api_call",
+              "config": {
+                "endpoint": "/v1/reading-passport/unstamp",
+                "method": "POST",
+                "body": {
+                  "booklist_slug": "starting-year-7",
+                  "code": "{{temp.passport.code}}",
+                  "work_ids": "{{temp.unticked}}"
+                },
+                "response_mapping": {
+                  "passport": "temp.passport"
+                }
+              }
+            }
+          ]
+        },
+        "position": {
+          "x": 2500,
+          "y": 500
+        }
+      },
+      {
+        "id": "unstamped",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Fixed! Here's your passport now."
+            },
+            {
+              "type": "reading_passport",
+              "source": "temp.passport"
+            }
+          ]
+        },
+        "position": {
+          "x": 2750,
+          "y": 500
+        }
+      },
+      {
+        "id": "goodbye",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Happy reading! 📖 Your code is {{temp.passport.code}}. Use it to open your passport next time."
+            }
+          ]
+        },
+        "position": {
+          "x": 2000,
+          "y": 700
+        }
+      },
+      {
+        "id": "problem",
+        "type": "message",
+        "content": {
+          "messages": [
+            {
+              "type": "text",
+              "text": "Something went wrong and I couldn't update your passport. Please try again in a few minutes."
+            }
+          ]
+        },
+        "position": {
+          "x": 1250,
+          "y": 800
+        }
+      }
+    ],
+    "connections": [
+      {
+        "source": "open_from_link",
+        "target": "route_opened",
+        "type": "success"
+      },
+      {
+        "source": "open_from_link",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "route_opened",
+        "target": "welcome_back",
+        "type": "$0"
+      },
+      {
+        "source": "route_opened",
+        "target": "code_not_found",
+        "type": "$1"
+      },
+      {
+        "source": "route_opened",
+        "target": "welcome",
+        "type": "default"
+      },
+      {
+        "source": "welcome_back",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "welcome",
+        "target": "ask_start",
+        "type": "default"
+      },
+      {
+        "source": "code_not_found",
+        "target": "ask_start",
+        "type": "default"
+      },
+      {
+        "source": "ask_start",
+        "target": "create_passport",
+        "type": "$0"
+      },
+      {
+        "source": "ask_start",
+        "target": "ask_code",
+        "type": "$1"
+      },
+      {
+        "source": "ask_code",
+        "target": "open_with_code",
+        "type": "default"
+      },
+      {
+        "source": "open_with_code",
+        "target": "route_opened",
+        "type": "success"
+      },
+      {
+        "source": "open_with_code",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "create_passport",
+        "target": "new_passport",
+        "type": "success"
+      },
+      {
+        "source": "create_passport",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "new_passport",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "menu",
+        "target": "check_unread",
+        "type": "$0"
+      },
+      {
+        "source": "menu",
+        "target": "suggest_next",
+        "type": "$1"
+      },
+      {
+        "source": "menu",
+        "target": "route_menu",
+        "type": "default"
+      },
+      {
+        "source": "route_menu",
+        "target": "check_read",
+        "type": "$0"
+      },
+      {
+        "source": "route_menu",
+        "target": "goodbye",
+        "type": "default"
+      },
+      {
+        "source": "check_unread",
+        "target": "ask_read",
+        "type": "$0"
+      },
+      {
+        "source": "check_unread",
+        "target": "all_read",
+        "type": "default"
+      },
+      {
+        "source": "all_read",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "ask_read",
+        "target": "stamp_books",
+        "type": "default"
+      },
+      {
+        "source": "stamp_books",
+        "target": "route_milestone",
+        "type": "success"
+      },
+      {
+        "source": "stamp_books",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "route_milestone",
+        "target": "celebrate_twenty",
+        "type": "$0"
+      },
+      {
+        "source": "route_milestone",
+        "target": "celebrate_ten",
+        "type": "$1"
+      },
+      {
+        "source": "route_milestone",
+        "target": "route_five",
+        "type": "default"
+      },
+      {
+        "source": "route_five",
+        "target": "celebrate_five",
+        "type": "$0"
+      },
+      {
+        "source": "route_five",
+        "target": "stamped",
+        "type": "default"
+      },
+      {
+        "source": "celebrate_five",
+        "target": "check_just_read",
+        "type": "default"
+      },
+      {
+        "source": "celebrate_ten",
+        "target": "check_just_read",
+        "type": "default"
+      },
+      {
+        "source": "celebrate_twenty",
+        "target": "check_just_read",
+        "type": "default"
+      },
+      {
+        "source": "stamped",
+        "target": "check_just_read",
+        "type": "default"
+      },
+      {
+        "source": "check_just_read",
+        "target": "ask_liked",
+        "type": "$0"
+      },
+      {
+        "source": "check_just_read",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "ask_liked",
+        "target": "route_liked",
+        "type": "default"
+      },
+      {
+        "source": "route_liked",
+        "target": "menu",
+        "type": "$0"
+      },
+      {
+        "source": "route_liked",
+        "target": "suggest_like",
+        "type": "default"
+      },
+      {
+        "source": "suggest_like",
+        "target": "route_suggestion",
+        "type": "success"
+      },
+      {
+        "source": "suggest_like",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "suggest_next",
+        "target": "route_suggestion",
+        "type": "success"
+      },
+      {
+        "source": "suggest_next",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "route_suggestion",
+        "target": "show_liked",
+        "type": "$0"
+      },
+      {
+        "source": "route_suggestion",
+        "target": "show_history",
+        "type": "$1"
+      },
+      {
+        "source": "route_suggestion",
+        "target": "route_other_suggestion",
+        "type": "default"
+      },
+      {
+        "source": "route_other_suggestion",
+        "target": "show_next",
+        "type": "$0"
+      },
+      {
+        "source": "route_other_suggestion",
+        "target": "no_suggestions",
+        "type": "default"
+      },
+      {
+        "source": "show_liked",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "show_history",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "show_next",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "no_suggestions",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "check_read",
+        "target": "ask_undo",
+        "type": "$0"
+      },
+      {
+        "source": "check_read",
+        "target": "nothing_to_undo",
+        "type": "default"
+      },
+      {
+        "source": "nothing_to_undo",
+        "target": "menu",
+        "type": "default"
+      },
+      {
+        "source": "ask_undo",
+        "target": "unstamp_books",
+        "type": "default"
+      },
+      {
+        "source": "unstamp_books",
+        "target": "unstamped",
+        "type": "success"
+      },
+      {
+        "source": "unstamp_books",
+        "target": "problem",
+        "type": "failure"
+      },
+      {
+        "source": "unstamped",
+        "target": "menu",
+        "type": "default"
+      }
+    ]
+  }
+}
