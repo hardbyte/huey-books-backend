@@ -61,10 +61,16 @@ async def handle_recommend(
     except (ValueError, TypeError):
         limit = 5
 
-    # Campaign book bias: soft-boost works from the campaign's themed booklist.
-    from app.services.campaigns import get_campaign_boost_work_ids
+    # The session's own campaign decides the bias, whatever the flow template passes.
+    from app.schemas.campaign import SessionBookBias
+    from app.services.campaigns import resolve_book_bias
 
-    boost_work_ids = await get_campaign_boost_work_ids(db, data.booklist_id)
+    session_bias = (context or {}).get("book_bias")
+    bias = await resolve_book_bias(
+        db,
+        SessionBookBias.model_validate(session_bias) if session_bias else None,
+        fallback_booklist_id=data.booklist_id,
+    )
 
     recommended_books, query_parameters = await get_recommendations_with_fallback(
         asession=db,
@@ -73,7 +79,7 @@ async def handle_recommend(
         data=data,
         background_tasks=None,
         limit=limit,
-        boost_work_ids=boost_work_ids,
+        bias=bias,
         school_only=bool(snapshot and snapshot["catalogue_policy"] == "library_only"),
     )
 

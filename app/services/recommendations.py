@@ -39,18 +39,21 @@ async def get_recommended_editions_from_mv(
     boost_work_ids: Optional[list[int]] = None,
     limit: int = 10,
     school_only: bool = False,
+    boost_weight: int = 3,
+    boosted_only: bool = False,
 ) -> list[tuple[Work, Edition, LabelSet]]:
     """
     Single scored query over the recommendable_editions materialized view.
 
     Scoring weights (higher = more important):
       - school_collection_match: 4  — the work's cover edition is in the school's collection
-      - booklist_boost:          3  — the work id is in boost_work_ids (e.g. a campaign's themed booklist)
+      - booklist_boost:          boost_weight (default 3) — the work id is in boost_work_ids
       - reading_ability_match:   2  — the labelset covers at least one requested reading ability
       - hue_match:               1  — the labelset covers at least one requested hue
 
     Results are ordered by score DESC, then random() within each score tier.
     All hard filters (recommend_status, age, exclude_isbns) are always applied.
+    boosted_only restricts results to boost_work_ids instead of ranking them higher.
     """
     from sqlalchemy import case, column, table
 
@@ -115,13 +118,12 @@ async def get_recommended_editions_from_mv(
             else_=literal(0),
         )
 
-    # Campaign book bias: soft BOOST works that belong to the active campaign's
-    # themed booklist. They score above hue/reading-ability matches but below a
-    # school-collection match, so the catalogue stays open (no hard filter).
+    # Campaign book bias: BOOST works on the active campaign's booklist, leaving the
+    # rest of the catalogue available underneath.
     booklist_score = literal(0)
     if boost_work_ids:
         booklist_score = case(
-            (mv.c.work_id.in_(boost_work_ids), literal(3)),
+            (mv.c.work_id.in_(boost_work_ids), literal(boost_weight)),
             else_=literal(0),
         )
 
@@ -157,6 +159,9 @@ async def get_recommended_editions_from_mv(
         scored_q = scored_q.where(held_work_exists)
 
     # Hard filters
+    if boosted_only:
+        scored_q = scored_q.where(mv.c.work_id.in_(boost_work_ids or []))
+
     if recommendable_only:
         scored_q = scored_q.where(mv.c.recommend_status == RecommendStatus.GOOD)
 

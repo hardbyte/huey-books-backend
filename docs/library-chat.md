@@ -39,12 +39,35 @@ published `huey-bookbot` flow. A caller cannot choose an unrelated root flow wit
 the same library link. Global staff-owned flow authoring remains separate from
 library-manager settings; these controls do not authorize arbitrary CMS edits.
 
+### A library's own booklist
+
+A library keeps its own booklists through `/v1/libraries/{library_uuid}/booklists`
+and can promote one in its Bookbot with `PUT .../booklist-promotion`. Editing lists
+needs `catalogue_write`; promoting needs `manage_details`, because it changes what
+students see. `POST .../booklists/match` previews an uploaded list, matching ISBNs
+first and then title with author. Rows without a match are kept on the list so they
+can be tried again once the catalogue has the book.
+
+A promotion is the library's own `SCHOOL`-visibility campaign, one per library, with
+an optional start and end date. It outranks country and global campaigns, including
+any flow or theme they carry.
+
+- `boost` ranks suitable books from the list above everything else, then fills the
+  remaining places from the usual catalogue.
+- `filter` recommends only books on the list. A reader outside the list's age range
+  gets the honest empty result, not other books.
+
+Both still apply the catalogue policy, recommendation status and age checks.
+`readiness` on each book explains why Huey would skip it.
+
 ## Session invariants
 
 The server stores a policy snapshot in session metadata at creation. State
 updates cannot replace its library, recommendation scope or optional-activity
 settings. Internal recommendation actions take catalogue policy from that trusted
-snapshot, not request templates or browser state.
+snapshot, not request templates or browser state. The promoted booklist and its mode
+are fixed the same way (`book_bias`), so flows need no booklist parameter. Edits to
+the books on the list do reach chats already in progress.
 
 `ConversationSession.school_id` retains the authenticated student's home-school
 identity. `library_id` records the selected catalogue independently. Library

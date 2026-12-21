@@ -31,8 +31,7 @@ class CampaignBiasMode(CaseInsensitiveStringEnum):
     """How a campaign's booklist influences recommendations.
 
     - BOOST: themed books rank higher while the full catalogue stays available.
-    - FILTER: restrict recommendations to the booklist. Not yet honoured by the
-      recommendation query, which treats every booklist as a BOOST.
+    - FILTER: only books on the booklist are recommended, even if that leaves none.
     """
 
     BOOST = "boost"

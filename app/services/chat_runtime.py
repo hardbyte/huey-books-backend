@@ -22,6 +22,7 @@ from app.models.cms import (
 )
 from app.repositories.chat_repository import chat_repo
 from app.repositories.cms_repository import CMSRepositoryImpl
+from app.schemas.campaign import SessionBookBias
 from app.services.book_feedback import book_identifier, normalize_feedback
 from app.services.execution_trace import execution_trace_service
 from app.services.question_contract import validate_question
@@ -1038,6 +1039,7 @@ class ChatRuntime:
         initial_state: Optional[Dict[str, Any]] = None,
         school_id: Optional[UUID] = None,
         library_chat_snapshot: Optional[dict] = None,
+        book_bias: Optional[SessionBookBias] = None,
     ) -> ConversationSession:
         """Start a new conversation session."""
         # Get flow definition
@@ -1056,6 +1058,12 @@ class ChatRuntime:
         )
         trace_level = execution_trace_service.get_trace_level(flow).value
 
+        meta_data: Dict[str, Any] = {}
+        if library_chat_snapshot:
+            meta_data["library_chat"] = library_chat_snapshot
+        if book_bias:
+            meta_data["book_bias"] = book_bias.model_dump(mode="json")
+
         # Create session with flow version for historical tracking
         session = await chat_repo.create_session(
             db,
@@ -1070,9 +1078,7 @@ class ChatRuntime:
             flow_version=flow.version,
             trace_enabled=trace_enabled,
             trace_level=trace_level,
-            meta_data={"library_chat": library_chat_snapshot}
-            if library_chat_snapshot
-            else None,
+            meta_data=meta_data,
         )
 
         return session

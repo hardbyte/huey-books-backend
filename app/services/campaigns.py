@@ -19,8 +19,9 @@ from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog import get_logger
 
-from app.models.campaign import Campaign
+from app.models.campaign import Campaign, CampaignBiasMode
 from app.models.cms import ContentVisibility
+from app.schemas.campaign import SessionBookBias
 
 logger = get_logger()
 
@@ -126,30 +127,59 @@ def _passes_cel(campaign: Campaign, context: CampaignContext) -> bool:
         return False
 
 
-async def get_campaign_boost_work_ids(
-    session: AsyncSession, booklist_id: Optional[uuid.UUID]
-) -> list[int]:
-    """Work ids in a campaign's booklist, for the recommendation book-bias BOOST.
+# Above every other score combined, so a library's own list always leads.
+LIBRARY_BOOST_WEIGHT = 8
+# Below a school-collection match, so held books still lead a themed campaign.
+THEMED_BOOST_WEIGHT = 3
 
-    Returns [] when there is no booklist, so callers can pass it through
-    unconditionally.
+
+@dataclass(frozen=True)
+class BookBias:
+    """A campaign booklist's works and how strongly recommendations follow them."""
+
+    booklist_id: uuid.UUID
+    work_ids: tuple[int, ...]
+    mode: CampaignBiasMode = CampaignBiasMode.BOOST
+    weight: int = THEMED_BOOST_WEIGHT
+
+    @property
+    def exclusive(self) -> bool:
+        return self.mode == CampaignBiasMode.FILTER
+
+
+async def resolve_book_bias(
+    session: AsyncSession,
+    session_bias: Optional[SessionBookBias],
+    *,
+    fallback_booklist_id: Optional[uuid.UUID] = None,
+) -> Optional[BookBias]:
+    """Load the works a chat session's recommendations should favour.
+
+    Returns None when there is no booklist, or it has since been emptied or
+    deleted, so a missing list never leaves a reader without books.
     """
-    if not booklist_id:
-        return []
+    booklist_id = session_bias.booklist_id if session_bias else fallback_booklist_id
+    if booklist_id is None:
+        return None
     from app.models.booklist_work_association import BookListItem
 
-    rows = (
-        (
-            await session.execute(
-                select(BookListItem.work_id).where(
-                    BookListItem.booklist_id == booklist_id
-                )
-            )
+    work_ids = tuple(
+        await session.scalars(
+            select(BookListItem.work_id).where(BookListItem.booklist_id == booklist_id)
         )
-        .scalars()
-        .all()
     )
-    return list(rows)
+    if not work_ids:
+        return None
+    if session_bias is None:
+        return BookBias(booklist_id, work_ids)
+    return BookBias(
+        booklist_id,
+        work_ids,
+        mode=session_bias.mode,
+        weight=LIBRARY_BOOST_WEIGHT
+        if session_bias.library_owned
+        else THEMED_BOOST_WEIGHT,
+    )
 
 
 async def resolve_campaign(

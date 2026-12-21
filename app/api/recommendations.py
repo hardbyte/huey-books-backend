@@ -13,6 +13,7 @@ from app.repositories.event_repository import event_repository
 from app.repositories.school_repository import school_repository
 from app.schemas.labelset import LabelSetDetail
 from app.schemas.recommendations import HueyBook, HueyOutput, HueyRecommendationFilter
+from app.services.campaigns import BookBias
 from app.services.recommendation_timing import observe_recommendation
 from app.services.recommendations import get_recommended_editions_from_mv
 
@@ -70,7 +71,7 @@ async def get_recommendations_with_fallback(
     background_tasks: BackgroundTasks,
     limit=5,
     remove_duplicate_authors=True,
-    boost_work_ids=None,
+    bias: BookBias | None = None,
     school_only: bool = False,
 ) -> Tuple[list[HueyBook], Any]:
     """
@@ -90,17 +91,27 @@ async def get_recommendations_with_fallback(
         "hues": data.hues or [],
         "reading_abilities": data.reading_abilities or [],
         "age": data.age,
-        "recommendable_only": data.recommendable_only,
+        # Omitting the flag must never expose works labelled unsuitable.
+        "recommendable_only": data.recommendable_only is not False,
         "exclude_isbns": data.exclude_isbns or [],
-        "boost_work_ids": boost_work_ids or [],
         "limit": limit + 5,
     }
+    if bias:
+        query_parameters |= {
+            "boost_work_ids": list(bias.work_ids),
+            "boost_weight": bias.weight,
+            "boosted_only": bias.exclusive,
+        }
     logger.debug("About to make a recommendation", query_parameters=query_parameters)
 
     with observe_recommendation():
         row_results = await get_recommended_editions_and_labelsets(
             asession, **query_parameters
         )
+    if bias:
+        # The list itself can be long; its identity is enough for reporting.
+        del query_parameters["boost_work_ids"]
+        query_parameters["booklist_id"] = str(bias.booklist_id)
     logger.debug("Have got recommendation results from database")
 
     # Note the row_results are an iterable of (work, edition, labelset) orm instances
@@ -112,7 +123,7 @@ async def get_recommendations_with_fallback(
             cover_url=edition.cover_url,
             display_title=edition.get_display_title(),
             authors_string=work.get_authors_string(),
-            summary=labelset.huey_summary,
+            summary=labelset.huey_summary or "",
             labels=LabelSetDetail.model_validate(labelset),
         )
         for (work, edition, labelset) in row_results
@@ -121,17 +132,23 @@ async def get_recommendations_with_fallback(
     if recommended_books:
         if remove_duplicate_authors:
             current_authors = set()
+            same_author = []
             for book in recommended_books:
                 if book.authors_string not in current_authors:
                     current_authors.add(book.authors_string)
                     filtered_books.append(book)
                 else:
+                    same_author.append(book)
                     logger.info(
                         "Removing book recommendation by author that is already being recommended",
                         author=book.authors_string,
                     )
                 if len(filtered_books) >= limit:
                     break
+            if bias:
+                # A chosen list is often one author or series, which would
+                # otherwise leave the reader with a single book.
+                filtered_books += same_author[: limit - len(filtered_books)]
         else:
             filtered_books = recommended_books[:limit]
 
@@ -173,6 +190,8 @@ async def get_recommended_editions_and_labelsets(
     boost_work_ids=None,
     limit=5,
     school_only: bool = False,
+    boost_weight: int = 3,
+    boosted_only: bool = False,
 ):
     """
     Fetch (Work, Edition, LabelSet) tuples from the recommendable_editions MV.
@@ -192,4 +211,6 @@ async def get_recommended_editions_and_labelsets(
         boost_work_ids=boost_work_ids,
         limit=limit,
         school_only=school_only,
+        boost_weight=boost_weight,
+        boosted_only=boosted_only,
     )

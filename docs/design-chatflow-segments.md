@@ -158,11 +158,13 @@ today uses a JSONLogic subset, not this full evaluator — unifying them is out 
   books surface more often but the full catalogue stays open (safer when a themed list is
   small).
 
-The flow's recommendation node passes the active campaign's booklist through. The MV
+The MV
 itself needs no change (booklist membership is joined at query time).
 
-`bias_mode=FILTER` (hard themed-only shelf) is **deferred** — the column is kept on the
-schema for forward-compat, but only `BOOST` is implemented in v1.
+`bias_mode=FILTER` restricts recommendations to the booklist. Chat sessions record the
+campaign's booklist and mode at start, and the recommendation action reads them from
+there rather than from the flow. A campaign a library owns uses a higher boost weight
+(+8), so its list leads; see [library chat](library-chat.md).
 
 ## 6. Seasonality
 

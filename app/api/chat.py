@@ -162,6 +162,7 @@ async def start_conversation(
             initial_state=selection.initial_state,
             school_id=selection.school_id,
             library_chat_snapshot=selection.library_chat_snapshot,
+            book_bias=selection.book_bias,
         )
 
         # Get initial node
