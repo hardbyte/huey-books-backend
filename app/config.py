@@ -81,8 +81,9 @@ class Settings(BaseSettings):
     SCHOOL_ADMIN_URL: str = "https://api.wriveted.com"
 
     # Public base URL of this API, used to build absolute links in emails
-    # (e.g. the broadcast unsubscribe link).
-    WRIVETED_API_BASE_URL: str = "https://api.wriveted.com"
+    # (e.g. the broadcast unsubscribe link). Emails already sent link to
+    # api.wriveted.com, so that host has to keep serving this API.
+    WRIVETED_API_BASE_URL: str = "https://api.hueybooks.com"
 
     # Sender + reply-to for staff broadcasts. Replies go to BROADCAST_REPLY_TO
     # (point it at a monitored inbox).

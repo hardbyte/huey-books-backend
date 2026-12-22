@@ -85,8 +85,10 @@ def send_broadcast_test(
 
 def _page(body: str) -> str:
     return (
-        "<html><body style='font-family:Arial,sans-serif;text-align:center;"
-        f"padding:60px;color:#1f1f1f;'>{body}</body></html>"
+        "<html><head><meta name='viewport' "
+        "content='width=device-width,initial-scale=1'></head>"
+        "<body style='font-family:Arial,sans-serif;text-align:center;"
+        f"padding:60px 24px;color:#1f1f1f;'>{body}</body></html>"
     )
 
 
@@ -141,22 +143,24 @@ _RESPONSE_BAD = _page(
 
 @public_router.get("/email/respond", response_class=HTMLResponse)
 def campaign_response_page(token: str = Query(...)):
-    """Submit an emailed yes/no answer from the recipient's browser.
+    """Ask the recipient to confirm an emailed yes/no answer.
 
-    The GET records nothing, because link scanners pre-fetch email links. The
-    page posts the answer as soon as it loads, so the recipient's one click is
-    enough; a button covers browsers without JavaScript.
+    Nothing is recorded until the button is pressed. Email security scanners
+    open every link and run the page's JavaScript, so a page that submits itself
+    records answers nobody gave.
     """
     response = school_campaign.verify_response_token(token)
     if response is None:
         return HTMLResponse(content=_RESPONSE_BAD, status_code=400)
-    action = f"/v1/email/respond?token={token}"
+    other = response.other_answer
     page = _page(
-        f"<form method='post' action='{action}'>"
-        f"<p>Recording your answer: <strong>{response.answer}</strong>…</p>"
-        "<noscript><button type='submit' style='padding:10px 20px;"
-        "font-size:15px;'>Send my answer</button></noscript></form>"
-        "<script>document.forms[0].submit();</script>"
+        f"<h2>Your answer: {response.answer.capitalize()}</h2>"
+        f"<form method='post' action='/v1/email/respond?token={token}'>"
+        "<button type='submit' style='padding:14px 28px;font-size:18px;"
+        "font-weight:bold;color:#ffffff;background:#262F69;border:0;"
+        "border-radius:999px;cursor:pointer;'>Send my answer</button></form>"
+        f"<p><a href='{school_campaign.response_url(other)}'>"
+        f"Change to {other.answer}</a></p>"
     )
     return HTMLResponse(content=page, status_code=200)
 

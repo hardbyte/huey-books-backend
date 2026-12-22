@@ -165,10 +165,10 @@ def record_response(
 ) -> None:
     """Record a recipient's answer as an event; repeating the latest is a no-op.
 
-    The user agent is kept so answers submitted by link scanners that run
-    JavaScript can be filtered out when reading results. Answers from test
-    sends are never recorded, so a reviewer clicking a test email can't
-    answer on the real recipient's behalf.
+    The user agent is kept so any answer submitted by an automated client can
+    be filtered out when reading results. Answers from test sends are never
+    recorded, so a reviewer clicking a test email can't answer on the real
+    recipient's behalf.
     """
     if response.test:
         return

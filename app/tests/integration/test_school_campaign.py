@@ -269,7 +269,9 @@ def test_answer_page_records_nothing_until_posted(client, session, test_school):
 
     page = client.get(f"/v1{links['yes']}")
     assert page.status_code == 200
-    assert "document.forms[0].submit()" in page.text
+    assert "<button type='submit'" in page.text
+    assert "<script" not in page.text
+    assert "Change to no" in page.text
     assert _answers(session, user) == []
 
     posted = client.post(f"/v1{links['yes']}", headers={"user-agent": "Mail/1.0"})
