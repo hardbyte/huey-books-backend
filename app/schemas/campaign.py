@@ -8,6 +8,17 @@ from app.models.campaign import CampaignBiasMode
 from app.models.cms import ContentVisibility
 
 
+class SessionBookBias(BaseModel):
+    """How a chat session's campaign steers recommendations, fixed at chat start.
+
+    Kept in session metadata, which chat clients and flow templates cannot edit.
+    """
+
+    booklist_id: uuid.UUID
+    mode: CampaignBiasMode
+    library_owned: bool
+
+
 class CampaignTargeting(BaseModel):
     country_codes: Optional[list[str]] = None
     region_states: Optional[list[str]] = None

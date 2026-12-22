@@ -120,7 +120,7 @@ per work (latest labelset, best cover edition, hue/reading-ability key arrays).
 - `app/services/recommendations.py` — `get_recommended_editions_from_mv` (scored query)
 - `app/api/recommendations.py` — single-pass scored API, replacing the old 4-level fallback
 
-**Scoring** (higher wins): school-collection match (4), campaign/booklist boost (3), reading-ability overlap (2), hue overlap (1).
+**Scoring** (higher wins): school-collection match (4), campaign/booklist boost (3, or 8 for a library's own promoted list), reading-ability overlap (2), hue overlap (1).
 Results ordered by score DESC then random() within each tier.
 
 **Refresh**:

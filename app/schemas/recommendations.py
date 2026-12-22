@@ -37,7 +37,7 @@ class HueyRecommendationFilterBase(BaseModel):
     hues: Optional[list[HueKeys]] = None
     age: Optional[int] = None
     reading_abilities: Optional[list[ReadingAbilityKey]] = None
-    recommendable_only: Optional[bool] = None
+    recommendable_only: Optional[bool] = True
     exclude_isbns: Optional[list[str | None]] = None
     fallback: Optional[bool] = None
     # hueys_picks: Optional[bool]

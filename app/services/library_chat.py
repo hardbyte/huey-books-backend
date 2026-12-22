@@ -10,6 +10,7 @@ from app.models.school import School, SchoolState
 from app.models.user import User
 from app.repositories import library_chat as repository
 from app.repositories.organisation_repository import organisation_repository
+from app.schemas.campaign import SessionBookBias
 from app.schemas.library_chat import (
     LibraryChatDetail,
     LibraryChatPolicy,
@@ -125,6 +126,7 @@ class ChatStartSelection:
     initial_state: dict
     school_id: UUID | None
     library_chat_snapshot: dict | None
+    book_bias: SessionBookBias | None
 
 
 async def resolve_start(
@@ -178,6 +180,17 @@ async def resolve_start(
         if school is not None
         else (library.school_uuid if library else None),
         library_chat_snapshot=snapshot,
+        book_bias=session_book_bias(campaign),
+    )
+
+
+def session_book_bias(campaign: Campaign | None) -> SessionBookBias | None:
+    if campaign is None or campaign.booklist_id is None:
+        return None
+    return SessionBookBias(
+        booklist_id=campaign.booklist_id,
+        mode=campaign.bias_mode,
+        library_owned=campaign.school_id is not None,
     )
 
 

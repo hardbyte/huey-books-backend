@@ -207,7 +207,7 @@ single query over the MV with a scoring expression:
 | Criterion | Weight | Notes |
 |-----------|--------|-------|
 | School-collection membership | 4 | EXISTS sub-query against `collection_items` |
-| Campaign/booklist boost | 3 | Work in active campaign booklist |
+| Campaign/booklist boost | 3 | Work in active campaign booklist (8 when a library promotes its own list) |
 | Reading-ability overlap | 2 | `reading_ability_keys && :ra_arr` |
 | Hue overlap | 1 | `hue_keys && :hue_arr` |
 
