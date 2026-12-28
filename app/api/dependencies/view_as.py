@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.db.session import get_session
 from app.models.user import UserAccountType
 from app.services.security import ALGORITHM, get_payload_from_access_token
+from app.utils.route_template import route_template
 
 logger = get_logger()
 VIEW_AS_AUDIENCE = "wriveted-view-as"
@@ -107,8 +108,7 @@ def enforce_view_as(
             403, "View as expired or unavailable. Exit View as and try again."
         ) from exc
 
-    route = request.scope.get("route")
-    path = getattr(route, "path", "")
+    path = route_template(request.scope)
     prefix = get_settings().API_V1_STR
     allowed = request.method == "GET" and path.removeprefix(prefix) in READ_ROUTES
     logger.info(

@@ -48,8 +48,10 @@ BigQuery export or retained analytics store is required by this design.
 
 ## Implemented baseline
 
-- `app/logging.py` installs process-wide FastAPI, HTTPX, SQLAlchemy, psycopg2 and
-  asyncpg instrumentation and a batched Google Cloud Trace exporter. Resource
+- `app/logging.py` installs process-wide FastAPI, HTTPX and SQLAlchemy
+  instrumentation and a batched Google Cloud Trace exporter. The psycopg2 and
+  asyncpg instrumentations are left out: every query goes through SQLAlchemy, so
+  they would record each one twice. Resource
   identity currently uses Google-specific setup; the conventions
   emitted by the pinned instrumentation need a deliberate migration.
 - `app/observability/tracing.py` owns privacy-aware span processing and chat

@@ -27,7 +27,7 @@ def test_instrumented_pool_checkout_does_not_wait_for_export():
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "70 exported spans" in result.stdout
+    assert "20 exported spans" in result.stdout
 
 
 def test_queries_are_traced_for_sync_and_async_engines_across_event_loops():

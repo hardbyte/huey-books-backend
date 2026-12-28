@@ -1,8 +1,16 @@
 from collections.abc import Sequence
 
+from fastapi import FastAPI
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.trace import (
+    Event,
+    ReadableSpan,
+    Span,
+    SpanProcessor,
+    TracerProvider,
+)
 from opentelemetry.sdk.trace.sampling import (
     ALWAYS_OFF,
     ALWAYS_ON,
@@ -14,7 +22,23 @@ from opentelemetry.sdk.trace.sampling import (
 from opentelemetry.trace import Link, SpanKind, Status, TraceState
 from opentelemetry.util.types import Attributes
 
+from app.middleware.sensitive_request_context import SensitiveRequestContextMiddleware
 from app.observability.privacy import is_database_exception_type, redact
+
+
+def instrument_fastapi(
+    app: FastAPI, tracer_provider: TracerProvider | None = None
+) -> None:
+    """Trace requests, keeping their secrets known until the server span has ended.
+
+    The instrumentor wraps every middleware added with add_middleware, so the
+    redaction context has to wrap the finished stack instead.
+    """
+    FastAPIInstrumentor.instrument_app(app, tracer_provider=tracer_provider)
+    build_traced_stack = app.build_middleware_stack
+    app.build_middleware_stack = lambda: SensitiveRequestContextMiddleware(
+        build_traced_stack()
+    )
 
 
 class RequestSampler(Sampler):

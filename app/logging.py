@@ -10,10 +10,7 @@ import uvicorn
 from google.cloud.trace_v2 import TraceServiceClient
 from opentelemetry import trace
 from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
-from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-from opentelemetry.instrumentation.psycopg2 import Psycopg2Instrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.propagate import set_global_textmap
 from opentelemetry.sdk.trace import TracerProvider
@@ -23,10 +20,13 @@ from app.config import Settings
 from app.middleware.browser_timing_receipt import BrowserTimingReceiptMiddleware
 from app.middleware.request_body_limit import RequestBodyLimitMiddleware
 from app.middleware.request_logging import RequestLoggingMiddleware
-from app.middleware.sensitive_request_context import SensitiveRequestContextMiddleware
 from app.observability.privacy import redact_database_exception, redact_log_event
 from app.observability.propagation import TraceContextPropagator
-from app.observability.tracing import RedactingSpanProcessor, RequestSampler
+from app.observability.tracing import (
+    RedactingSpanProcessor,
+    RequestSampler,
+    instrument_fastapi,
+)
 
 
 class BoundedTraceClient(TraceServiceClient):
@@ -89,11 +89,7 @@ def init_tracing(app, settings: Settings, *, internal: bool = False):
             BrowserTimingReceiptMiddleware, secret_key=settings.SECRET_KEY
         )
     app.add_middleware(RequestLoggingMiddleware, internal=internal)
-    FastAPIInstrumentor().instrument_app(app)
-    app.add_middleware(SensitiveRequestContextMiddleware)
-
-    Psycopg2Instrumentor().instrument()
-    AsyncPGInstrumentor().instrument()
+    instrument_fastapi(app)
 
 
 def add_open_telemetry_spans(_, method_name, event_dict, *, project_id: str):
