@@ -42,6 +42,7 @@ from app.services.school_emails import (
     render_sponsored_school_paid_html,
 )
 from app.services.stripe_client import configure_stripe
+from app.services.stripe_fields import stripe_field
 from app.services.workspace_errors import (
     WorkspaceConflict,
     WorkspaceInvalid,
@@ -344,11 +345,11 @@ async def place(
             error=str(error),
         )
         raise BillingProviderError(str(error)) from error
-    items = (remote.get("items") or {}).get("data") or []
+    items = (stripe_field(remote, "items") or {}).get("data") or []
     price_id = (
         (items[0].get("price") or {}).get("id") if items else None
     ) or purpose_price_id(sponsorship)
-    stripe_status = remote.get("status")
+    stripe_status = stripe_field(remote, "status")
     if stripe_status not in LIVE_SUBSCRIPTION_STATUSES:
         raise WorkspaceConflict(
             "This sponsorship's Stripe subscription is no longer live"
@@ -368,7 +369,7 @@ async def place(
             expiration=_naive_utc(sponsorship.paid_through),
             paid_at=_naive_utc(sponsorship.responded_at or datetime.now(timezone.utc)),
             stripe_status=stripe_status,
-            collection_method=remote.get("collection_method"),
+            collection_method=stripe_field(remote, "collection_method"),
         )
     )
     await session.flush()

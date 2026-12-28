@@ -72,6 +72,7 @@ from app.services.school_emails import (
     render_sponsored_school_paid_html,
 )
 from app.services.stripe_fields import stripe_field as _sget
+from app.services.stripe_fields import subscription_period_end
 from app.services.stripe_price_cache import invalidate_price_cache
 
 logger = get_logger()
@@ -757,9 +758,7 @@ def _upsert_school_subscription(
     if price_id is None:
         raise ValueError("Stripe price id is required")
     _sync_stripe_price_with_wriveted_product(session, price_id)
-    period_end = _sget(stripe_subscription, "current_period_end")
-    if period_end is None and items:
-        period_end = items[0].get("current_period_end")
+    period_end = subscription_period_end(stripe_subscription)
     stripe_period_end = (
         datetime.utcfromtimestamp(period_end)
         if isinstance(period_end, (int, float))
@@ -1242,7 +1241,7 @@ def _handle_invoice_paid(
     _sync_stripe_price_with_wriveted_product(session, stripe_price_id)
 
     is_active = stripe_subscription.status in {"active", "past_due"}
-    expiration = datetime.utcfromtimestamp(stripe_subscription.current_period_end)
+    expiration = datetime.utcfromtimestamp(subscription_period_end(stripe_subscription))
     paid_at = datetime.utcnow()
     collection_method = _sget(stripe_subscription, "collection_method")
 
@@ -1494,7 +1493,7 @@ def _handle_checkout_session_completed(
         stripe_customer_id=stripe_subscription.customer,
         parent_id=wriveted_parent_id,
         school_id=str(school.wriveted_identifier) if school else None,
-        expiration=stripe_subscription.current_period_end,
+        expiration=subscription_period_end(stripe_subscription),
         stripe_status=stripe_status,
         collection_method=collection_method,
         paid_at=(datetime.utcnow() if paid else None),
@@ -2283,7 +2282,7 @@ def _handle_subscription_created(
     assert stripe_subscription_id is not None, "Subscription ID is required"
 
     stripe_subscription_status = event_data["status"]
-    stripe_subscription_expiry = event_data["current_period_end"]
+    stripe_subscription_expiry = subscription_period_end(event_data)
 
     # ensure our db knows about the specified product
     stripe_price_id = event_data["items"]["data"][0]["price"]["id"]
@@ -2309,9 +2308,16 @@ def _handle_subscription_created(
         else None
     )
     is_school_subscription = school is not None
+    # This event can arrive before the checkout that links the customer to a parent.
+    is_family_subscription = bool(
+        wriveted_parent_id
+        or (event_data.get("metadata") or {}).get("wriveted_parent_id")
+    )
     subscription_data = SubscriptionCreateIn(
         id=stripe_subscription_id,
-        type=SubscriptionType.FAMILY if wriveted_parent_id else SubscriptionType.SCHOOL,
+        type=SubscriptionType.FAMILY
+        if is_family_subscription
+        else SubscriptionType.SCHOOL,
         # A school subscription is not an entitlement until Checkout or
         # invoice.paid supplies payment evidence. Family subscriptions retain
         # their legacy status-driven behavior.
@@ -2385,7 +2391,7 @@ def _handle_subscription_updated(
     subscription.collection_method = event_data.get("collection_method")
     if subscription.type != SubscriptionType.SCHOOL or subscription.paid_at is None:
         subscription.expiration = datetime.utcfromtimestamp(
-            event_data["current_period_end"]
+            subscription_period_end(event_data)
         )
 
     if (

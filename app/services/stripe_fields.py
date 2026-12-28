@@ -19,3 +19,16 @@ def stripe_field(stripe_object: Any, key: str, default: Any = None) -> Any:
     if isinstance(stripe_object, dict):
         return stripe_object.get(key, default)
     return default
+
+
+def subscription_period_end(subscription: Any) -> int | None:
+    """Return when a subscription's current billing period ends, as a Unix time.
+
+    Stripe API versions from 2025-03-31 report it on each subscription item; events
+    created under an earlier version carry it on the subscription itself.
+    """
+    period_end = stripe_field(subscription, "current_period_end")
+    if period_end is not None:
+        return period_end
+    items = (stripe_field(subscription, "items") or {}).get("data") or []
+    return items[0].get("current_period_end") if items else None
