@@ -106,8 +106,14 @@ class ChatRepository:
         current_node_id: Optional[str] = None,
         current_flow_id: Any = _UNSET,
         expected_revision: Optional[int] = None,
+        replace_values: bool = False,
     ) -> ConversationSession:
-        """Update session state with optimistic concurrency control."""
+        """Update session state with optimistic concurrency control.
+
+        Updates are deep-merged by default. With ``replace_values``, each variable
+        in a scope takes its new value whole, so an object keeps nothing of the
+        one it replaces.
+        """
         # Get current session
         result = await db.scalars(
             select(ConversationSession)
@@ -130,7 +136,11 @@ class ChatRepository:
         # Update state with support for nested updates
         # Create a copy to avoid modifying the original
         current_state = dict(session.state or {})
-        self._deep_merge_state(current_state, state_updates)
+        if replace_values:
+            for scope, values in state_updates.items():
+                current_state[scope] = {**(current_state.get(scope) or {}), **values}
+        else:
+            self._deep_merge_state(current_state, state_updates)
         from app.schemas.library_chat import pinned_context
 
         current_state = pinned_context(

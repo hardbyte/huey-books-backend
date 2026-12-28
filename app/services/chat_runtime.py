@@ -771,7 +771,9 @@ class QuestionNodeProcessor(NodeProcessor):
                 options = (session.state or {}).get("system", {}).get(
                     "_current_options"
                 ) or []
-                stored_value = self._match_option(sanitized_input, options)
+                # Options hold the text as written, so match before escaping.
+                matched = self._match_option(user_input, options)
+                stored_value = matched if matched != user_input else sanitized_input
 
             # Check if variable name specifies a scope (e.g., "temp.name" or "user.age")
             if "." in variable_name:
@@ -786,6 +788,7 @@ class QuestionNodeProcessor(NodeProcessor):
                 session_id=session.id,
                 state_updates=state_updates,
                 expected_revision=session.revision,
+                replace_values=True,
             )
             state_was_updated = True
             self.logger.debug(

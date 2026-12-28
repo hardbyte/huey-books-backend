@@ -573,3 +573,141 @@ def test_condition_paths_use_dollar_notation(client, session, cleanup_flow):
                 texts.append(content["text"])
 
     assert "You said yes" in texts
+
+
+def test_each_picture_answer_keeps_only_its_own_hues(client, session, cleanup_flow):
+    """Answers that share a variable must not carry over into one another."""
+    created_flows, _ = cleanup_flow
+    pictures = [
+        ("one", "I don't mind & that's \"fine\"", {"hue01_dark_suspense": 0.8}),
+        ("two", "Dragons!", {"hue02_beautiful_whimsical": 0.5}),
+        ("three", "Robots!", {"hue05_funny_comic": 0.6}),
+    ]
+    nodes, connections = [], []
+    for index, (name, text, hue_map) in enumerate(pictures):
+        nodes += [
+            {
+                "node_id": f"ask_{name}",
+                "node_type": NodeType.QUESTION,
+                "content": {
+                    "question": {"text": "Which picture do you like?"},
+                    "options": [
+                        {"text": text, "hue_map": hue_map},
+                        {"text": "Neither", "hue_map": {}},
+                    ],
+                    "input_type": "image_choice",
+                    "variable": "temp.current_answer",
+                },
+            },
+            {
+                "node_id": f"store_{name}",
+                "node_type": NodeType.ACTION,
+                "content": {
+                    "actions": [
+                        {
+                            "type": "set_variable",
+                            "variable": f"temp.hues_{name}",
+                            "value": "{{temp.current_answer.hue_map}}",
+                        }
+                    ]
+                },
+            },
+        ]
+        connections.append({"source": f"ask_{name}", "target": f"store_{name}"})
+        following = [f"ask_{later}" for later, _, _ in pictures[index + 1 :]]
+        connections.append(
+            {"source": f"store_{name}", "target": (following or ["total"])[0]}
+        )
+    nodes += [
+        {
+            "node_id": "total",
+            "node_type": NodeType.ACTION,
+            "content": {
+                "actions": [
+                    {
+                        "type": "aggregate",
+                        "expression": "merge([temp.hues_one, temp.hues_two, temp.hues_three])",
+                        "target": "user.hue_profile",
+                    }
+                ]
+            },
+        },
+        {
+            "node_id": "done",
+            "node_type": NodeType.QUESTION,
+            "content": {
+                "question": {"text": "Anything else?"},
+                "variable": "temp.other",
+                "input_type": "text",
+            },
+        },
+    ]
+    connections.append({"source": "total", "target": "done"})
+    flow = _create_flow(
+        session,
+        name="Picture Flow",
+        entry_node_id="ask_one",
+        flow_data={"nodes": [], "connections": []},
+        nodes=nodes,
+        connections=connections,
+    )
+    created_flows.append(flow.id)
+
+    started = client.post("/v1/chat/start", json={"flow_id": str(flow.id)}).json()
+    headers = {
+        "X-CSRF-Token": started["csrf_token"],
+        "X-Chat-Session": started["session_token"],
+    }
+    for _, text, _ in pictures:
+        answered = client.post(
+            "/v1/chat/session/interact",
+            json={"input": text, "input_type": "image_choice"},
+            headers=headers,
+        )
+        assert answered.status_code == 200, answered.text
+
+    state = client.get("/v1/chat/session", headers=headers).json()["state"]
+    assert state["user"]["hue_profile"] == {
+        "hue01_dark_suspense": 0.8,
+        "hue02_beautiful_whimsical": 0.5,
+        "hue05_funny_comic": 0.6,
+    }
+
+
+def test_typed_answers_are_still_escaped(client, session, cleanup_flow):
+    created_flows, _ = cleanup_flow
+    question = {
+        "question": {"text": "Pick one"},
+        "options": [{"label": "Yes", "value": "yes"}],
+        "variable": "temp.answer",
+        "input_type": "choice",
+    }
+    flow = _create_flow(
+        session,
+        name="Escaping Flow",
+        entry_node_id="ask",
+        flow_data={"nodes": [], "connections": []},
+        nodes=[
+            {"node_id": "ask", "node_type": NodeType.QUESTION, "content": question},
+            {
+                "node_id": "end",
+                "node_type": NodeType.MESSAGE,
+                "content": {"text": "Bye"},
+            },
+        ],
+        connections=[{"source": "ask", "target": "end"}],
+    )
+    created_flows.append(flow.id)
+    started = client.post("/v1/chat/start", json={"flow_id": str(flow.id)}).json()
+    headers = {
+        "X-CSRF-Token": started["csrf_token"],
+        "X-Chat-Session": started["session_token"],
+    }
+    answered = client.post(
+        "/v1/chat/session/interact",
+        json={"input": "<b>not an option</b>", "input_type": "choice"},
+        headers=headers,
+    )
+    assert answered.status_code == 200, answered.text
+    state = client.get("/v1/chat/session", headers=headers).json()["state"]
+    assert state["temp"]["answer"] == "&lt;b&gt;not an option&lt;/b&gt;"
