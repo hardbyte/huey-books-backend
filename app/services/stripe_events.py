@@ -1248,6 +1248,10 @@ def _handle_invoice_paid(
     subscription = subscription_repository.get_by_id(
         session, subscription_id=stripe_subscription_id
     )
+    parent_id = (
+        None if school else _parent_id_from_metadata(session, stripe_subscription)
+    )
+
     if subscription is None:
         # An API-created (invoice) subscription reaches invoice.paid without a
         # prior checkout.session.completed, so upsert it here rather than warning
@@ -1262,6 +1266,7 @@ def _handle_invoice_paid(
                     str(stripe_customer_id) if stripe_customer_id else ""
                 ),
                 school_id=str(school.wriveted_identifier) if school else None,
+                parent_id=parent_id,
                 is_active=is_active,
                 expiration=expiration,
                 stripe_status=stripe_subscription.status,
@@ -1278,6 +1283,8 @@ def _handle_invoice_paid(
         subscription.paid_at = paid_at
         if school is not None and subscription.school_id is None:
             subscription.school_id = school.wriveted_identifier
+        if parent_id is not None and subscription.parent_id is None:
+            subscription.parent_id = parent_id
 
     # If still unknown, recover the school from the (now-present) subscription row.
     if school is None and subscription.school_id:
@@ -2274,6 +2281,23 @@ def _is_unpaid_invoice_subscription(event_data: dict) -> bool:
     return status != "paid"
 
 
+def _parent_id_from_metadata(session, stripe_subscription) -> str | None:
+    """The parent a family checkout named in the subscription's metadata.
+
+    Subscription and invoice events can arrive before checkout.session.completed
+    links the customer to a parent, so the family membership is attached here too.
+    """
+    parent_id = (_sget(stripe_subscription, "metadata") or {}).get("wriveted_parent_id")
+    try:
+        parent_uuid = UUID(str(parent_id))
+    except ValueError:
+        return None
+    parent = crud.user.get(session, parent_uuid)
+    if parent is None or parent.type != UserAccountType.PARENT:
+        return None
+    return str(parent.id)
+
+
 def _handle_subscription_created(
     session, wriveted_user: Optional[User], school: School | None, event_data: dict
 ):
@@ -2306,9 +2330,8 @@ def _handle_subscription_created(
         str(wriveted_user.id)
         if wriveted_user and wriveted_user.type == UserAccountType.PARENT
         else None
-    )
+    ) or _parent_id_from_metadata(session, event_data)
     is_school_subscription = school is not None
-    # This event can arrive before the checkout that links the customer to a parent.
     is_family_subscription = bool(
         wriveted_parent_id
         or (event_data.get("metadata") or {}).get("wriveted_parent_id")

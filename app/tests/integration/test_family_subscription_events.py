@@ -174,6 +174,9 @@ def _assert_supporting(session, purchase):
         ("created", "checkout", "invoice", "updated"),
         ("checkout", "created", "invoice", "updated"),
         ("invoice", "created", "updated", "checkout"),
+        # checkout.session.completed delayed or lost: the metadata still links the parent.
+        ("created", "invoice", "updated"),
+        ("invoice", "updated"),
     ],
 )
 def test_family_purchase_gives_membership_in_any_event_order(session, purchase, order):
