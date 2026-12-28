@@ -1,6 +1,8 @@
 Dockerfile
 examples/*.csv
-__pycache__
+**/__pycache__
+**/*.pyc
+.venv
 
 e2e-live/node_modules
 e2e-live/test-results

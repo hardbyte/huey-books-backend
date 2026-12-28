@@ -49,7 +49,7 @@ from app.api.works import router as work_router
 api_router = APIRouter()
 api_router.include_router(browser_observation_router)
 
-api_router.include_router(analytics_router, prefix="/cms")
+api_router.include_router(analytics_router, prefix="/cms", tags=["analytics"])
 api_router.include_router(auth_router)
 api_router.include_router(view_as_router)
 api_router.include_router(user_router)
