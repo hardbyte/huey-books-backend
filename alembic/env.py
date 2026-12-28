@@ -5,7 +5,8 @@ import sys
 from logging.config import fileConfig
 
 from alembic_utils.replaceable_entity import register_entities
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import Computed, engine_from_config, pool
+from sqlalchemy.ext.compiler import compiles
 
 from alembic import context
 
@@ -22,6 +23,7 @@ sys.path.insert(
     0, os.path.abspath(os.path.join(__file__, os.path.pardir, os.path.pardir))
 )
 
+from app.config import sync_database_url
 from app.db.base_class import Base  # noqa
 from app.db.extensions import pg_textsearch_ex, pg_trgm_ex, pgvector_ex
 from app.db.functions import (
@@ -104,8 +106,25 @@ target_metadata = Base.metadata
 # ... etc.
 
 
+@compiles(Computed, "postgresql")
+def _compile_computed_column(computed, compiler, **kwargs):
+    """Keep replaying unqualified computed columns as STORED.
+
+    SQLAlchemy 2.1 omits the keyword when `persisted` is unset, and Postgres 18
+    then creates a VIRTUAL column. Applied revisions were written when it meant
+    STORED, and later revisions put unique constraints on those columns, which
+    Postgres does not allow on virtual ones.
+    """
+    expression = compiler.sql_compiler.process(
+        computed.sqltext, include_table=False, literal_binds=True
+    )
+    storage = "VIRTUAL" if computed.persisted is False else "STORED"
+    return f"GENERATED ALWAYS AS ({expression}) {storage}"
+
+
 def get_url():
-    return os.getenv("SQLALCHEMY_DATABASE_URI", "sqlite:///db.sqlite")
+    url = sync_database_url(os.getenv("SQLALCHEMY_DATABASE_URI", "sqlite:///db.sqlite"))
+    return url.render_as_string(hide_password=False)
 
 
 def include_name(name, type_, parent_names) -> bool:

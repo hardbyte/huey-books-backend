@@ -27,7 +27,8 @@ class Illustrator(Base):
     name_key: Mapped[str] = mapped_column(
         String(400),
         Computed(
-            "LOWER(REGEXP_REPLACE(COALESCE(first_name, '') || last_name, '\\W|_', '', 'g'))"
+            "LOWER(REGEXP_REPLACE(COALESCE(first_name, '') || last_name, '\\W|_', '', 'g'))",
+            persisted=True,
         ),
         unique=True,
         index=True,

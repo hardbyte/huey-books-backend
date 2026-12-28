@@ -24,7 +24,10 @@ class Author(Base):
     # can serve as a unique key that can be caught even if data differs slightly (C.S. Lewis vs C S Lewis)
     name_key: Mapped[str] = mapped_column(
         String(400),
-        Computed("LOWER(REGEXP_REPLACE(first_name || last_name, '\\W|_', '', 'g'))"),
+        Computed(
+            "LOWER(REGEXP_REPLACE(first_name || last_name, '\\W|_', '', 'g'))",
+            persisted=True,
+        ),
         unique=True,
         index=True,
     )

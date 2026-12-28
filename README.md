@@ -173,7 +173,7 @@ The local database image includes PostgreSQL 18 with `pg_textsearch` preloaded. 
 Uses [Alembic](https://alembic.sqlalchemy.org/) with SQLAlchemy 2.0 models. PostgreSQL functions and triggers are defined declaratively in Python using `alembic_utils` (`app/db/functions.py`, `app/db/triggers.py`).
 
 ```bash
-export SQLALCHEMY_DATABASE_URI=postgresql://postgres:password@localhost/postgres
+export SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:password@localhost/postgres
 
 # Apply all migrations
 uv run alembic upgrade head

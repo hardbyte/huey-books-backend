@@ -16,5 +16,5 @@ curl -s "https://dl.google.com/cloudsql/cloud_sql_proxy.linux.amd64" -o "${HOME}
 chmod +x "${HOME}/cloud_sql_proxy"
 "${HOME}/cloud_sql_proxy" -instances="${CLOUD_SQL_INSTANCE}=tcp:localhost:${POSTGRES_PORT}" &
 
-export SQLALCHEMY_DATABASE_URI="postgresql://postgres:${POSTGRESQL_PASSWORD}@localhost/postgres"
+export SQLALCHEMY_DATABASE_URI="postgresql+psycopg2://postgres:${POSTGRESQL_PASSWORD}@localhost/postgres"
 python -m scripts.reconcile_school_billing --apply

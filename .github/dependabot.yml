@@ -20,8 +20,6 @@ updates:
         update-types: ["major"]
     # Held deliberately; the reason for each sits beside its bound in pyproject.toml.
     ignore:
-      - dependency-name: "sqlalchemy"
-        versions: [">=2.1"]
       - dependency-name: "common-expression-language"
         versions: [">=0.6"]
   - package-ecosystem: "github-actions"

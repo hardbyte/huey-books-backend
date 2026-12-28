@@ -11,7 +11,7 @@ jobs:
     name: ⚗ Test Alembic Migrations
     runs-on: ubuntu-latest
     env:
-      SQLALCHEMY_DATABASE_URI: postgresql://postgres:secret@localhost:5432
+      SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://postgres:secret@localhost:5432
       POSTGRESQL_PASSWORD: secret
       SENDGRID_API_KEY: unused
       SHOPIFY_HMAC_SECRET: unused

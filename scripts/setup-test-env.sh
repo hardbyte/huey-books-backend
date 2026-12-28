@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-export SQLALCHEMY_DATABASE_URI=postgresql://postgres:password@127.0.0.1:5432/postgres
+export SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:password@127.0.0.1:5432/postgres
 export SQLALCHEMY_ASYNC_URI=postgresql+asyncpg://postgres:password@127.0.0.1:5432/postgres
 export POSTGRESQL_PASSWORD=password
 export SECRET_KEY=synthetic-unit-test-key

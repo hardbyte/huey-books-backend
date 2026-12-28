@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings
+from app.config import Settings, sync_database_url
 
 
 def test_can_create_settings():
@@ -38,3 +38,19 @@ def test_list_env_fields_parse_bare_csv_and_json(monkeypatch):
     assert config.STRIPE_SCHOOL_PRICE_IDS == ["price_abc"]
     assert config.STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS == ["price_a", "price_b"]
     assert config.STAFF_ALERT_EMAILS == ["ops@example.com"]
+
+
+@pytest.mark.parametrize(
+    ("value", "driver"),
+    [
+        ("postgresql://user:p%40ss@localhost/huey", "postgresql+psycopg2"),
+        ("postgresql+psycopg2://user:p%40ss@localhost/huey", "postgresql+psycopg2"),
+        ("postgresql+asyncpg://user:p%40ss@localhost/huey", "postgresql+asyncpg"),
+    ],
+)
+def test_sync_database_url_never_relies_on_the_sqlalchemy_default_driver(value, driver):
+    url = sync_database_url(value)
+
+    assert url.drivername == driver
+    assert url.password == "p@ss"
+    assert url.database == "huey"

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, text
 
+from app.config import sync_database_url
+
 MATCHING_SESSIONS = """
 SELECT session.id, school.wriveted_identifier AS school_id
 FROM conversation_sessions session JOIN schools school
@@ -33,7 +35,7 @@ def main():
     if before.tzinfo is None:
         parser.error("--before must include a timezone")
     parameters = {"before": before.astimezone(timezone.utc).replace(tzinfo=None)}
-    engine = create_engine(os.environ["SQLALCHEMY_DATABASE_URI"])
+    engine = create_engine(sync_database_url(os.environ["SQLALCHEMY_DATABASE_URI"]))
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
         connection.execute(text("SET lock_timeout = '5s'"))
         connection.execute(text("SET statement_timeout = '30s'"))

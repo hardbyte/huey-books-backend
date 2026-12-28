@@ -83,7 +83,7 @@ class Edition(Base):
     hydrated_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     hydrated: Mapped[bool] = mapped_column(
         Boolean,
-        Computed("hydrated_at is not null"),
+        Computed("hydrated_at is not null", persisted=True),
         index=True,
     )
 
@@ -133,13 +133,12 @@ class Edition(Base):
     def num_collections(cls) -> Any:
         return (
             select(
-                [
-                    func.count(CollectionItem.__table__.c.edition_isbn).label(
-                        "num_collections"
-                    )
-                ]
+                func.count(CollectionItem.__table__.c.edition_isbn).label(
+                    "num_collections"
+                )
             )
             .where(CollectionItem.__table__.c.edition_isbn == cls.isbn)
+            .scalar_subquery()
             .label("total_collections")
         )
 
