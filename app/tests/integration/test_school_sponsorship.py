@@ -1012,12 +1012,17 @@ async def test_sponsor_pays_for_a_purpose_and_staff_place_it(
     unplaced = await async_client.get("/v1/sponsorships/unplaced", headers=staff)
     assert sponsorship["id"] in [row["id"] for row in unplaced.json()]
 
-    purpose_stripe.Subscription.modify.return_value = {
-        "id": "sub_purpose",
-        "status": "active",
-        "collection_method": "charge_automatically",
-        "items": {"data": [{"price": {"id": PRICE_ID}}]},
-    }
+    purpose_stripe.Subscription.modify.return_value = (
+        stripe.Subscription.construct_from(
+            {
+                "id": "sub_purpose",
+                "status": "active",
+                "collection_method": "charge_automatically",
+                "items": {"data": [{"price": {"id": PRICE_ID}}]},
+            },
+            "sk_test",
+        )
+    )
     placed = await async_client.post(
         f"/v1/sponsorships/{sponsorship['id']}/place",
         headers=staff,
