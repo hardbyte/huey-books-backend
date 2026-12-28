@@ -18,6 +18,7 @@ from app.config import get_settings
 from app.models.subscription import Subscription
 from app.models.user import User
 from app.services.family import _require_parent
+from app.services.stripe_client import configure_stripe
 from app.services.workspace_errors import WorkspaceConflict, WorkspaceNotFound
 
 logger = get_logger()
@@ -52,7 +53,7 @@ def _configure() -> list[str]:
     settings = get_settings()
     if not settings.STRIPE_SECRET_KEY:
         return []
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     return list(settings.STRIPE_FAMILY_PRICE_IDS)
 
 

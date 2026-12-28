@@ -59,6 +59,7 @@ from app.services.school_emails import (
     render_sponsorship_response_html,
     render_sponsorship_withdrawn_html,
 )
+from app.services.stripe_client import configure_stripe
 from app.services.stripe_price_cache import get_price_info
 from app.services.workspace_errors import (
     WorkspaceConflict,
@@ -641,6 +642,7 @@ async def respond(
 
 
 async def _stop_renewals(subscriptions: list[Subscription]) -> None:
+    configure_stripe()
     for subscription in subscriptions:
         if not subscription.is_active:
             continue

@@ -5,6 +5,7 @@ import argparse
 import stripe
 
 from app.config import get_settings
+from app.services.stripe_client import configure_stripe
 
 REQUIRED_EVENTS = frozenset(
     {
@@ -80,7 +81,7 @@ def main() -> int:
     settings = get_settings()
     if not settings.STRIPE_SECRET_KEY:
         raise RuntimeError("STRIPE_SECRET_KEY is not configured")
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     endpoint = stripe.WebhookEndpoint.retrieve(arguments.endpoint_id)
     issues = configuration_issues(
         endpoint,

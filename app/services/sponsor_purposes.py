@@ -41,6 +41,7 @@ from app.services.school_emails import (
     render_sponsor_purpose_placed_html,
     render_sponsored_school_paid_html,
 )
+from app.services.stripe_client import configure_stripe
 from app.services.workspace_errors import (
     WorkspaceConflict,
     WorkspaceInvalid,
@@ -84,7 +85,7 @@ async def start_purpose_checkout(
         raise WorkspaceConflict("Payments are not configured")
     if sponsorship.stripe_subscription_id is not None:
         raise WorkspaceConflict("This sponsorship is already paid for")
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     price_id = purpose_price_id(sponsorship)
     customer_id = await ensure_stripe_customer(session, account)
     metadata = {
@@ -327,7 +328,7 @@ async def place(
         raise WorkspaceConflict(ALREADY_COVERED.split(".")[0])
     account = await session.get(BillingAccount, sponsorship.billing_account_id)
 
-    stripe.api_key = get_settings().STRIPE_SECRET_KEY
+    configure_stripe()
     subscription_id = sponsorship.stripe_subscription_id
     try:
         remote = await asyncio.to_thread(

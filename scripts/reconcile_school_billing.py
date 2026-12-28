@@ -13,6 +13,7 @@ from app.db.session import get_session_maker
 from app.models.subscription import Subscription, SubscriptionType
 from app.services.school_access import lock_school_access_sync
 from app.services.school_billing_status import recompute_school_access_sync
+from app.services.stripe_client import configure_stripe
 
 
 @dataclass(frozen=True)
@@ -102,7 +103,7 @@ def reconcile(*, apply: bool, school_id: UUID | None) -> int:
     settings = get_settings()
     if not settings.STRIPE_SECRET_KEY:
         raise RuntimeError("STRIPE_SECRET_KEY is not configured")
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
 
     candidates = _candidate_subscriptions(school_id)
     reconciled = 0

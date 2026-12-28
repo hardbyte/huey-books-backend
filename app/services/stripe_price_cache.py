@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 import stripe
 from structlog import get_logger
 
-from app.config import get_settings
+from app.services.stripe_client import configure_stripe
 
 logger = get_logger()
 
@@ -49,8 +49,7 @@ def invalidate_price_cache(price_id: str | None = None) -> None:
 
 
 def _retrieve_price_info(price_id: str) -> StripePriceInfo:
-    settings = get_settings()
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     price = stripe.Price.retrieve(price_id)
     recurring = price.recurring
     if recurring is None:

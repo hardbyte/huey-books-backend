@@ -51,6 +51,7 @@ from app.services.school_billing_status import (
     resolve_school_billing_status,
     select_school_price_id,
 )
+from app.services.stripe_client import configure_stripe
 from app.services.stripe_fields import stripe_field
 
 logger = get_logger()
@@ -390,7 +391,7 @@ async def create_school_checkout_session(
     if not settings.STRIPE_SECRET_KEY:
         raise SchoolBillingError("STRIPE_SECRET_KEY is not configured")
 
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     payer = await _resolve_payer(session, school, sponsorship)
     attempt = await _reserve_attempt(
         session,
@@ -495,7 +496,7 @@ async def create_school_contribution_checkout_session(
     elif price_id not in settings.STRIPE_SCHOOL_CONTRIBUTION_PRICE_IDS:
         raise SchoolBillingError(f"Unknown contribution price id: {price_id}")
 
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     app_url = settings.HUEY_BOOKS_APP_URL.rstrip("/")
     wriveted_id = str(school.wriveted_identifier)
 
@@ -557,7 +558,7 @@ async def create_school_billing_portal_session(
     if account is None or not account.stripe_customer_id:
         return None
 
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     # Return to the admin UI, where the "Manage Subscription" button lives — the
     # consumer site has no /school/{id} route.
     admin_url = settings.SCHOOL_ADMIN_URL.rstrip("/")
@@ -624,7 +625,7 @@ async def create_school_invoice_subscription(
         raise SchoolNotFoundError
     school = persisted_school
 
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     payer = await _resolve_payer(session, school, sponsorship)
     attempt = await _reserve_attempt(
         session,
