@@ -1,6 +1,7 @@
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.services.browser_observations import create_timing_receipt
+from app.utils.route_template import route_template
 
 
 class BrowserTimingReceiptMiddleware:
@@ -22,7 +23,7 @@ class BrowserTimingReceiptMiddleware:
                     "/v1/chat/start": "start",
                     "/v1/chat/session/interact": "interact",
                     "/v1/chat/sessions/{session_token}/interact": "interact",
-                }.get(getattr(scope.get("route"), "path", ""))
+                }.get(route_template(scope))
                 request_id = scope.get("state", {}).get("request_id")
                 if operation and request_id:
                     receipt = create_timing_receipt(

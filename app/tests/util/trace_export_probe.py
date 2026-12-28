@@ -3,7 +3,6 @@
 import asyncio
 import time
 
-from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
@@ -28,7 +27,6 @@ async def main():
     exporter = SlowExporter()
     provider = TracerProvider()
     provider.add_span_processor(create_span_processor(exporter))
-    AsyncPGInstrumentor().instrument(tracer_provider=provider)
     engine = create_async_engine(
         get_settings().SQLALCHEMY_ASYNC_URI, pool_pre_ping=True
     )
@@ -48,7 +46,7 @@ async def main():
         elapsed = time.perf_counter() - started
         provider.force_flush()
         print(f"10 transactions: {elapsed:.3f}s; {exporter.spans} exported spans")
-        assert exporter.spans == 70
+        assert exporter.spans == 20
         assert elapsed < 0.8, "Trace export is blocking instrumented pooled queries"
     finally:
         await engine.dispose()

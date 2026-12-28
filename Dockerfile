@@ -67,6 +67,7 @@ COPY --chown=${USER_UID}:${USER_GID} scripts/ /app/scripts
 COPY --chown=${USER_UID}:${USER_GID} deploy/ /app/deploy
 COPY --chown=${USER_UID}:${USER_GID} alembic/ /app/alembic
 COPY --chown=${USER_UID}:${USER_GID} app/ /app/app
+RUN python -m compileall -q /app/app /app/alembic
 
 # Literal numeric UID so hadolint (DL3066) and the host can resolve it; matches USER_UID.
 USER 1000

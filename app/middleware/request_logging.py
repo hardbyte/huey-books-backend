@@ -4,6 +4,8 @@ from uuid import uuid4
 import structlog
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.utils.route_template import route_template
+
 logger = structlog.get_logger()
 
 
@@ -65,12 +67,12 @@ class RequestLoggingMiddleware:
                 logger.exception(
                     "Unhandled request exception",
                     method=scope.get("method"),
-                    route=getattr(scope.get("route"), "path", "<unmatched>"),
+                    route=route_template(scope, "<unmatched>"),
                 )
                 exc._huey_logged = True
                 raise
             finally:
-                route = getattr(scope.get("route"), "path", "<unmatched>")
+                route = route_template(scope, "<unmatched>")
                 request_class = traffic_class(route, internal=self.internal)
                 log = (
                     logger.error

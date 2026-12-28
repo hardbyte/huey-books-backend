@@ -64,10 +64,8 @@ async def test_lifespan_drains_exporter_off_event_loop(monkeypatch):
     monkeypatch.setattr(app_logging, "create_span_processor", MagicMock())
     for name in [
         "HTTPXClientInstrumentor",
-        "FastAPIInstrumentor",
-        "Psycopg2Instrumentor",
+        "instrument_fastapi",
         "SQLAlchemyInstrumentor",
-        "AsyncPGInstrumentor",
     ]:
         monkeypatch.setattr(app_logging, name, MagicMock())
     app = FastAPI()
@@ -379,18 +377,18 @@ def test_full_asgi_error_correlates_once_and_redacts_spans_before_async_export(
 ):
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
         InMemorySpanExporter,
     )
     from starlette.responses import JSONResponse
 
     from app.middleware.request_logging import RequestLoggingMiddleware
-    from app.middleware.sensitive_request_context import (
-        SensitiveRequestContextMiddleware,
-    )
     from app.observability.privacy import request_secrets
-    from app.observability.tracing import RedactingSpanProcessor, RequestSampler
+    from app.observability.tracing import (
+        RedactingSpanProcessor,
+        RequestSampler,
+        instrument_fastapi,
+    )
 
     app_logging.init_logging(
         Settings(
@@ -423,8 +421,7 @@ def test_full_asgi_error_correlates_once_and_redacts_spans_before_async_export(
             raise RuntimeError("sensitive-credential")
 
     app.add_middleware(RequestLoggingMiddleware)
-    FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
-    app.add_middleware(SensitiveRequestContextMiddleware)
+    instrument_fastapi(app, tracer_provider=provider)
     path = (
         "/v1/chat/sessions/sensitive-credential/interact"
         if legacy
