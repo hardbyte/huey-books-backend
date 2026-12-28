@@ -9,9 +9,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from structlog import get_logger
 
-from app.api.analytics import router as analytics_router
 from app.api.dependencies.view_as import enforce_view_as
-from app.api.external_api_router import api_router
+from app.api.external_api_router import include_api_routes
 from app.api.oauth import well_known_router as oauth_well_known_router
 from app.config import get_settings
 from app.events import lifespan
@@ -131,10 +130,7 @@ init_tracing(app, settings)
 #     return response
 
 
-app.include_router(api_router, prefix=settings.API_V1_STR)
-app.include_router(
-    analytics_router, prefix=f"{settings.API_V1_STR}/cms", tags=["analytics"]
-)
+include_api_routes(app.router, settings.API_V1_STR)
 app.include_router(oauth_well_known_router)  # root-mounted: /.well-known/jwks.json
 
 
