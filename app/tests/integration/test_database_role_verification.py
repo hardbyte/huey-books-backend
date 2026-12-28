@@ -3,7 +3,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from scripts.verify_database_roles import verify_database_roles
+from scripts.verify_database_roles import (
+    create_verification_engine,
+    verify_database_roles,
+)
 
 
 @pytest.fixture
@@ -91,3 +94,13 @@ def test_privilege_drift_fails(role_verification, statement, expected):
     connection.execute(text(statement.format(**roles, inherited_role=inherited_role)))
     with pytest.raises(RuntimeError, match=expected):
         verify_database_roles(connection, **roles)
+
+
+def test_verification_connects_with_the_driverless_url_pgroles_needs(session):
+    url = session.get_bind().url.set(drivername="postgresql")
+    engine = create_verification_engine(url.render_as_string(hide_password=False))
+    try:
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT 1")) == 1
+    finally:
+        engine.dispose()

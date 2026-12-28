@@ -1,7 +1,15 @@
 import os
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, Engine, make_url
+
+
+def create_verification_engine(database_url: str) -> Engine:
+    """Connect with the URL that pgroles uses.
+
+    pgroles needs it without a driver name, which SQLAlchemy reads as psycopg 3.
+    """
+    return create_engine(make_url(database_url).set(drivername="postgresql+psycopg2"))
 
 
 def verify_database_roles(
@@ -71,7 +79,7 @@ def verify_database_roles(
 
 
 if __name__ == "__main__":
-    engine = create_engine(os.environ["DATABASE_URL"])
+    engine = create_verification_engine(os.environ["DATABASE_URL"])
     try:
         with engine.connect() as connection:
             verify_database_roles(connection)
