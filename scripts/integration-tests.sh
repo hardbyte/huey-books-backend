@@ -80,7 +80,7 @@ sleep 5
 # Integration tests run as postgres (superuser) since they need full DDL/DML
 # access for fixture setup and teardown. The cloudrun role is for runtime only.
 TEST_DB_ENV=(
-  -e SQLALCHEMY_DATABASE_URI=postgresql://postgres:password@db/postgres
+  -e SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:password@db/postgres
   -e SQLALCHEMY_ASYNC_URI=postgresql+asyncpg://postgres:password@db/postgres
   -e POSTGRESQL_USER=postgres
   -e POSTGRESQL_PASSWORD=password

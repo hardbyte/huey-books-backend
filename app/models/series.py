@@ -29,7 +29,8 @@ class Series(Base):
     title_key: Mapped[str] = mapped_column(
         String(512),
         Computed(
-            "LOWER(REGEXP_REPLACE(LOWER(title), '(^(\\w*the ))|(^(\\w*a ))|[^a-z0-9]', '', 'g'))"
+            "LOWER(REGEXP_REPLACE(LOWER(title), '(^(\\w*the ))|(^(\\w*a ))|[^a-z0-9]', '', 'g'))",
+            persisted=True,
         ),
         unique=True,
         index=True,

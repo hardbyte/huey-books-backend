@@ -105,7 +105,7 @@ export SENDGRID_API_KEY=unused-key-set-for-testing
 export SHOPIFY_HMAC_SECRET=unused-key-for-testing
 export SLACK_BOT_TOKEN=unused-key-for-testing
 export OPENAI_API_KEY=unused-test-key-for-testing
-export SQLALCHEMY_DATABASE_URI=postgresql://postgres:password@localhost/postgres
+export SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:password@localhost/postgres
 export SQLALCHEMY_ASYNC_URI=postgresql+asyncpg://postgres:password@localhost/postgres
 ```
 

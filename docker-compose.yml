@@ -27,7 +27,7 @@ services:
     depends_on:
       - db
     environment:
-      - SQLALCHEMY_DATABASE_URI=postgresql://postgres:password@db/postgres
+      - SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:password@db/postgres
       - POSTGRESQL_PASSWORD=password
       - POSTGRESQL_SERVER=db
       - DATABASE_POOL_SIZE=${DATABASE_POOL_SIZE-10}
@@ -54,7 +54,7 @@ services:
     depends_on:
       - db
     environment:
-      - SQLALCHEMY_DATABASE_URI=postgresql://cloudrun:cloudrun@db/postgres
+      - SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://cloudrun:cloudrun@db/postgres
       - SQLALCHEMY_ASYNC_URI=postgresql+asyncpg://cloudrun:cloudrun@db/postgres
       - POSTGRESQL_USER=cloudrun
       - POSTGRESQL_PASSWORD=cloudrun
@@ -95,7 +95,7 @@ services:
     depends_on:
       - db
     environment:
-      - SQLALCHEMY_DATABASE_URI=postgresql://cloudrun:cloudrun@db/postgres
+      - SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://cloudrun:cloudrun@db/postgres
       - POSTGRESQL_USER=cloudrun
       - POSTGRESQL_PASSWORD=cloudrun
       - POSTGRESQL_SERVER=db

@@ -13,6 +13,18 @@ from structlog import get_logger
 logger = get_logger()
 
 
+def sync_database_url(value: str) -> URL:
+    """Parse a database URL, choosing psycopg2 when no driver is named.
+
+    SQLAlchemy reads a bare `postgresql://` as psycopg 3, which is not
+    installed; tracing and error redaction are built around psycopg2.
+    """
+    url = make_url(value)
+    if url.drivername == "postgresql":
+        return url.set(drivername="postgresql+psycopg2")
+    return url
+
+
 class Settings(BaseSettings):
     API_V1_STR: str = "/v1"
     MULTIPLE_COLLECTIONS_ENABLED: bool = False
@@ -109,7 +121,7 @@ class Settings(BaseSettings):
     ) -> URL:
         if isinstance(v, str):
             # If a string is provided (e.g. via environment variable) we just use that
-            return make_url(v)
+            return sync_database_url(v)
 
         values = info.data
         # Otherwise, assemble a sqlalchemy connection string from the other provided values.

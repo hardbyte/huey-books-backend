@@ -19,9 +19,7 @@ dependencies = [
     "alembic>=1.11,<2",
     "structlog>=24.1,<27",
     "psycopg2-binary>=2.9.6,<3",
-    # 2.1 changes the default Postgres driver and how computed columns are created;
-    # both reach the migration history, so it moves separately.
-    "SQLAlchemy>=2.0,<2.1",
+    "SQLAlchemy[asyncio]>=2.1,<2.2",
     "httpx>=0.28,<0.29",
     "fastapi-cloudauth>=0.4.3,<0.5",
     "cryptography>=46.0.7,<52",

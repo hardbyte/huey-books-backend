@@ -18,5 +18,5 @@ chmod +x "${HOME}/cloud_sql_proxy"
 "${HOME}/cloud_sql_proxy" -instances="${CLOUD_SQL_INSTANCE}=tcp:localhost:${POSTGRES_PORT}" &
 
 echo "Running migration"
-export SQLALCHEMY_DATABASE_URI="postgresql://postgres:${POSTGRESQL_PASSWORD}@localhost/postgres"
+export SQLALCHEMY_DATABASE_URI="postgresql+psycopg2://postgres:${POSTGRESQL_PASSWORD}@localhost/postgres"
 scripts/run-migrations.sh
