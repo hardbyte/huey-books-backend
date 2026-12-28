@@ -32,6 +32,7 @@ from app.repositories.billing_account_repository import billing_account_reposito
 from app.services.email_notification import EmailType, send_email_reliable
 from app.services.organisation_workspace import is_platform_staff, manages_organisation
 from app.services.school_emails import render_billing_admin_invitation_html
+from app.services.stripe_client import configure_stripe
 from app.services.workspace_errors import (
     WorkspaceConflict,
     WorkspaceForbidden,
@@ -246,7 +247,7 @@ async def update_account(
     ):
         # Stripe sends invoices and reminders from the customer record, so a
         # change only applies once it reaches Stripe.
-        stripe.api_key = get_settings().STRIPE_SECRET_KEY
+        configure_stripe()
         try:
             await asyncio.to_thread(
                 stripe.Customer.modify,
@@ -473,8 +474,7 @@ async def ensure_stripe_customer(session: AsyncSession, account: BillingAccount)
         if account.owner_kind == BillingAccountOwnerKind.SCHOOL
         else None
     )
-    settings = get_settings()
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     customer = await asyncio.to_thread(
         stripe.Customer.create,
         **_customer_params(account, school),
@@ -495,7 +495,7 @@ async def create_billing_portal(
     if not account.stripe_customer_id:
         raise WorkspaceConflict("This account has not paid for anything yet")
     settings = get_settings()
-    stripe.api_key = settings.STRIPE_SECRET_KEY
+    configure_stripe()
     return_url = (
         f"{settings.SCHOOL_ADMIN_URL.rstrip('/')}/billing-accounts/{account.id}"
     )

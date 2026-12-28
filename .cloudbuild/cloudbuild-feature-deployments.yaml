@@ -37,8 +37,9 @@ steps:
     id: PushPRTag
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     id: Deploy-PR-Migration-Job
-    entrypoint: gcloud
+    entrypoint: bash
     args:
+      - .cloudbuild/scripts/gcloud-retry.sh
       - run
       - jobs
       - deploy
@@ -78,6 +79,7 @@ steps:
       - "--wait"
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     args:
+      - .cloudbuild/scripts/gcloud-retry.sh
       - run
       - services
       - update
@@ -120,9 +122,10 @@ steps:
       - >-
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID,$_LABELS
     id: Deploy
-    entrypoint: gcloud
+    entrypoint: bash
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
     args:
+      - .cloudbuild/scripts/gcloud-retry.sh
       - run
       - services
       - update
@@ -165,7 +168,7 @@ steps:
       - >-
         --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA,gcb-build-id=$BUILD_ID,gcb-trigger-id=$_TRIGGER_ID,$_LABELS
     id: Deploy-internal-api
-    entrypoint: gcloud
+    entrypoint: bash
   - name: "gcr.io/cloud-builders/docker"
     id: PgrolesValidate
     entrypoint: bash

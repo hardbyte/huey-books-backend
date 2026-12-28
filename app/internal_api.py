@@ -1,6 +1,5 @@
 import textwrap
 
-import stripe
 from fastapi import FastAPI
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +10,7 @@ from structlog import get_logger
 from app.api.internal import router as internal_api_router
 from app.config import get_settings
 from app.logging import init_logging, init_tracing
+from app.services.stripe_client import configure_stripe
 
 api_docs = textwrap.dedent(
     """
@@ -45,8 +45,7 @@ internal_app = FastAPI(
 
 init_tracing(internal_app, settings, internal=True)
 
-# Load the Stripe API key
-stripe.api_key = settings.STRIPE_SECRET_KEY
+configure_stripe()
 
 
 @internal_app.exception_handler(RequestValidationError)
