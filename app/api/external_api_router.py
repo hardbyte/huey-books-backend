@@ -17,6 +17,7 @@ from app.api.cms import user_router as cms_user_router
 from app.api.collections import router as collections_router
 from app.api.commerce import router as commerce_router
 from app.api.dashboards import router as dashboard_router
+from app.api.edge_chat import router as edge_chat_router
 from app.api.editions import router as edition_router
 from app.api.events import router as events_router
 from app.api.hydration import router as hydration_router
@@ -71,6 +72,7 @@ api_router.include_router(oauth_authorize_router)
 api_router.include_router(dashboard_router)
 api_router.include_router(broadcast_router)
 api_router.include_router(broadcast_router_public)
+api_router.include_router(edge_chat_router)
 api_router.include_router(edition_router)
 api_router.include_router(events_router)
 api_router.include_router(billing_accounts_router)
