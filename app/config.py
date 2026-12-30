@@ -3,7 +3,14 @@ import json
 from functools import lru_cache
 from typing import Annotated, List, Literal, Optional, Union
 
-from pydantic import AnyHttpUrl, DirectoryPath, Field, HttpUrl, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    DirectoryPath,
+    Field,
+    HttpUrl,
+    SecretStr,
+    field_validator,
+)
 from pydantic_core.core_schema import FieldValidationInfo
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
@@ -404,6 +411,10 @@ class Settings(BaseSettings):
     ENABLE_OTEL_GOOGLE_EXPORTER: bool = False
     CHAT_TRACE_SAMPLE_RATE: float = Field(default=1.0, ge=0.0, le=1.0)
     READ_TRACE_SAMPLE_RATE: float = Field(default=1.0, ge=0.0, le=1.0)
+
+    # Shared with the student chat that runs outside this service. Without it the
+    # /edge endpoints don't exist.
+    EDGE_CHAT_TOKEN: Optional[SecretStr] = None
 
     # E2E Test configuration - when set, enables test auth endpoints
     # This should NEVER be set in production
